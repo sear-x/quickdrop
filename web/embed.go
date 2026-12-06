@@ -1,9 +1,9 @@
-// Package web embeds static assets for the QuickDrop mobile upload UI.
+// Package web embeds static assets for the QuickDrop mobile and desktop UIs.
 package web
 
 import "embed"
 
-// Assets holds the embedded mobile web files under mobile/.
+// Assets holds the embedded web files under mobile/ and desktop/.
 //
-//go:embed mobile
+//go:embed mobile desktop
 var Assets embed.FS

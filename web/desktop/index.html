@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>QuickDrop</title>
+  <link rel="stylesheet" href="./assets/style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <aside class="qr-pane" aria-label="Connection QR code">
+      <header class="qr-header">
+        <h1 class="app-title">QuickDrop</h1>
+        <span class="live-pill">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>Ready</span>
+        </span>
+      </header>
+
+      <div class="qr-stage">
+        <div id="qrBox" class="qr-card" aria-label="Session QR code"></div>
+        <p class="qr-caption">Scan with phone camera</p>
+      </div>
+
+      <footer class="qr-footer">
+        <div id="lanAddr" class="lan-addr" title=""></div>
+      </footer>
+    </aside>
+
+    <section class="feed-pane" aria-labelledby="receivedHeading">
+      <header class="feed-header">
+        <div class="feed-title-group">
+          <h2 id="receivedHeading" class="feed-title">Received</h2>
+          <span id="itemCount" class="count-badge">0</span>
+        </div>
+        <button type="button" id="openFolderBtn" class="header-btn">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          </svg>
+          <span>Open Folder</span>
+        </button>
+      </header>
+
+      <div class="feed-body">
+        <div id="emptyState" class="empty-state">
+          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"></path>
+            <path d="M7 10l5 5 5-5"></path>
+            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+          </svg>
+          <p class="empty-title">Waiting for drops</p>
+          <p class="empty-subtitle">Photos and notes sent from your phone appear here.</p>
+        </div>
+
+        <ul id="itemList" class="item-list" hidden></ul>
+      </div>
+
+      <footer class="feed-footer">
+        <span id="dropDirText" class="drop-dir-text" title=""></span>
+        <span id="statusText" class="status-text" role="status" aria-live="polite"></span>
+      </footer>
+    </section>
+  </main>
+
+  <script src="./assets/app.js" defer></script>
+</body>
+</html>
