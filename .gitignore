@@ -1,0 +1,32 @@
+# Personal planning and status notes
+SPEC.md
+PLAN.md
+REPORT.md
+STATE.md
+
+# Go build and test artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+/bin/
+/dist/
+
+# Secrets, keys, and local config
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+quickdrop.local.json
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
