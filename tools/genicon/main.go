@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"flag"
 	"fmt"
 	"image"
 	"image/color"
@@ -34,6 +35,17 @@ type icoFrame struct {
 }
 
 func main() {
+	verify := flag.Bool("verify", false, "verify committed icon and resource files match the generator output")
+	flag.Parse()
+
+	if *verify {
+		if err := verifyArtifacts("."); err != nil {
+			log.Fatalf("verify icon assets: %v", err)
+		}
+		fmt.Printf("Verified icon assets (%d frames): quickdrop.ico, amd64.syso, arm64.syso\n", len(iconSizes))
+		return
+	}
+
 	frames := make([]icoFrame, 0, len(iconSizes))
 	for _, sz := range iconSizes {
 		img := renderIcon(sz)
@@ -80,6 +92,105 @@ func writeArtifact(path string, data []byte) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+func verifyArtifacts(root string) error {
+	icoPath := filepath.Join(root, "assets", "icon", "quickdrop.ico")
+	amd64Path := filepath.Join(root, "cmd", "quickdrop", "resource_windows_amd64.syso")
+	arm64Path := filepath.Join(root, "cmd", "quickdrop", "resource_windows_arm64.syso")
+
+	icoBytes, err := os.ReadFile(icoPath)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", icoPath, err)
+	}
+	amd64Bytes, err := os.ReadFile(amd64Path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", amd64Path, err)
+	}
+	arm64Bytes, err := os.ReadFile(arm64Path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", arm64Path, err)
+	}
+
+	headerLen := 6 + len(iconSizes)*16
+	if len(icoBytes) < headerLen {
+		return fmt.Errorf("quickdrop.ico too small: %d bytes", len(icoBytes))
+	}
+	if binary.LittleEndian.Uint16(icoBytes[0:2]) != 0 || binary.LittleEndian.Uint16(icoBytes[2:4]) != 1 {
+		return fmt.Errorf("quickdrop.ico invalid ICONDIR header")
+	}
+	if count := int(binary.LittleEndian.Uint16(icoBytes[4:6])); count != len(iconSizes) {
+		return fmt.Errorf("quickdrop.ico entry count = %d, want %d", count, len(iconSizes))
+	}
+
+	verifiedFrames := make([]icoFrame, 0, len(iconSizes))
+	for i, sz := range iconSizes {
+		entry := icoBytes[6+i*16 : 6+(i+1)*16]
+		wantDim := uint8(sz)
+		if sz >= 256 {
+			wantDim = 0
+		}
+		if entry[0] != wantDim || entry[1] != wantDim {
+			return fmt.Errorf("frame %d (%dpx) dimensions = (%d,%d), want (%d,%d)", i, sz, entry[0], entry[1], wantDim, wantDim)
+		}
+
+		bytesInRes := binary.LittleEndian.Uint32(entry[8:12])
+		offset := binary.LittleEndian.Uint32(entry[12:16])
+		end := uint64(offset) + uint64(bytesInRes)
+		if end > uint64(len(icoBytes)) {
+			return fmt.Errorf("frame %d (%dpx) slice [%d:%d] out of bounds (%d)", i, sz, offset, end, len(icoBytes))
+		}
+		payload := icoBytes[offset:end]
+
+		wantImg := renderIcon(sz)
+		if sz < 256 {
+			if !bytes.Equal(payload, encodeDIB32(wantImg)) {
+				return fmt.Errorf("frame %d (%dpx) DIB bytes mismatch", i, sz)
+			}
+		} else {
+			gotImg, err := png.Decode(bytes.NewReader(payload))
+			if err != nil {
+				return fmt.Errorf("frame %d (%dpx) decode PNG: %w", i, sz, err)
+			}
+			if gotImg.Bounds() != wantImg.Bounds() {
+				return fmt.Errorf("frame %d (%dpx) bounds = %v, want %v", i, sz, gotImg.Bounds(), wantImg.Bounds())
+			}
+			b := wantImg.Bounds()
+			for y := b.Min.Y; y < b.Max.Y; y++ {
+				for x := b.Min.X; x < b.Max.X; x++ {
+					gotPx := color.NRGBAModel.Convert(gotImg.At(x, y)).(color.NRGBA)
+					wantPx := wantImg.NRGBAAt(x, y)
+					if gotPx != wantPx {
+						return fmt.Errorf("frame %d (%dpx) pixel (%d,%d) = %+v, want %+v", i, sz, x, y, gotPx, wantPx)
+					}
+				}
+			}
+		}
+
+		verifiedFrames = append(verifiedFrames, icoFrame{size: sz, icoData: payload})
+	}
+
+	if wantICO := encodeICO(verifiedFrames); !bytes.Equal(icoBytes, wantICO) {
+		return fmt.Errorf("quickdrop.ico container bytes differ from expected layout")
+	}
+
+	wantAMD64, err := encodeResourceCOFF(coffMachineAMD64, relocAMD64Addr32NB, verifiedFrames)
+	if err != nil {
+		return fmt.Errorf("encode expected amd64 syso: %w", err)
+	}
+	if !bytes.Equal(amd64Bytes, wantAMD64) {
+		return fmt.Errorf("resource_windows_amd64.syso does not match quickdrop.ico frames")
+	}
+
+	wantARM64, err := encodeResourceCOFF(coffMachineARM64, relocARM64Addr32NB, verifiedFrames)
+	if err != nil {
+		return fmt.Errorf("encode expected arm64 syso: %w", err)
+	}
+	if !bytes.Equal(arm64Bytes, wantARM64) {
+		return fmt.Errorf("resource_windows_arm64.syso does not match quickdrop.ico frames")
+	}
+
+	return nil
 }
 
 func renderIcon(size int) *image.NRGBA {

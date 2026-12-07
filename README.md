@@ -95,7 +95,7 @@ CLI flags override config values for that run:
 go run ./tools/genicon
 ```
 
-CI runs `go run ./tools/genicon` and verifies via `git diff --exit-code` that the committed binary resources match the generator output byte-for-byte.
+CI runs `go run ./tools/genicon -verify` to confirm the committed binary resources match the generator output (pixel-exact across Go versions).
 
 ## Troubleshooting
 

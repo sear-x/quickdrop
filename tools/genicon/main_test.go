@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -212,5 +214,89 @@ func TestEncodeResourceCOFF(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestVerifyArtifacts(t *testing.T) {
+	if err := verifyArtifacts(filepath.Join("..", "..")); err != nil {
+		t.Fatalf("verify committed repo artifacts: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	frames := buildTestFrames()
+	icoBytes := encodeICO(frames)
+	amd64Bytes, err := encodeResourceCOFF(coffMachineAMD64, relocAMD64Addr32NB, frames)
+	if err != nil {
+		t.Fatalf("encodeResourceCOFF amd64: %v", err)
+	}
+	arm64Bytes, err := encodeResourceCOFF(coffMachineARM64, relocARM64Addr32NB, frames)
+	if err != nil {
+		t.Fatalf("encodeResourceCOFF arm64: %v", err)
+	}
+
+	icoPath := filepath.Join(tmpDir, "assets", "icon", "quickdrop.ico")
+	amd64Path := filepath.Join(tmpDir, "cmd", "quickdrop", "resource_windows_amd64.syso")
+	arm64Path := filepath.Join(tmpDir, "cmd", "quickdrop", "resource_windows_arm64.syso")
+
+	if err := writeArtifact(icoPath, icoBytes); err != nil {
+		t.Fatalf("write temp ico: %v", err)
+	}
+	if err := writeArtifact(amd64Path, amd64Bytes); err != nil {
+		t.Fatalf("write temp amd64 syso: %v", err)
+	}
+	if err := writeArtifact(arm64Path, arm64Bytes); err != nil {
+		t.Fatalf("write temp arm64 syso: %v", err)
+	}
+
+	if err := verifyArtifacts(tmpDir); err != nil {
+		t.Fatalf("verifyArtifacts(tmpDir) unexpected error: %v", err)
+	}
+
+	// Tampering with .syso bytes must fail verification.
+	corruptedAMD64 := append([]byte(nil), amd64Bytes...)
+	corruptedAMD64[len(corruptedAMD64)-1] ^= 0xff
+	if err := os.WriteFile(amd64Path, corruptedAMD64, 0o644); err != nil {
+		t.Fatalf("write corrupted amd64 syso: %v", err)
+	}
+	if err := verifyArtifacts(tmpDir); err == nil {
+		t.Fatalf("expected error for corrupted amd64 syso, got nil")
+	}
+
+	// Restore amd64.syso, then tamper with 1 pixel of the 256px PNG frame across all artifacts.
+	if err := os.WriteFile(amd64Path, amd64Bytes, 0o644); err != nil {
+		t.Fatalf("restore amd64 syso: %v", err)
+	}
+	tamperedFrames := append([]icoFrame(nil), frames...)
+	img256 := renderIcon(256)
+	px := img256.NRGBAAt(128, 128)
+	px.R ^= 0x01
+	img256.SetNRGBA(128, 128, px)
+	tamperedPNG, err := encodePNG(img256)
+	if err != nil {
+		t.Fatalf("encode tampered PNG: %v", err)
+	}
+	tamperedFrames[len(tamperedFrames)-1] = icoFrame{size: 256, icoData: tamperedPNG}
+
+	tamperedICO := encodeICO(tamperedFrames)
+	tamperedAMD64, err := encodeResourceCOFF(coffMachineAMD64, relocAMD64Addr32NB, tamperedFrames)
+	if err != nil {
+		t.Fatalf("encode tampered amd64 syso: %v", err)
+	}
+	tamperedARM64, err := encodeResourceCOFF(coffMachineARM64, relocARM64Addr32NB, tamperedFrames)
+	if err != nil {
+		t.Fatalf("encode tampered arm64 syso: %v", err)
+	}
+	if err := os.WriteFile(icoPath, tamperedICO, 0o644); err != nil {
+		t.Fatalf("write tampered ico: %v", err)
+	}
+	if err := os.WriteFile(amd64Path, tamperedAMD64, 0o644); err != nil {
+		t.Fatalf("write tampered amd64 syso: %v", err)
+	}
+	if err := os.WriteFile(arm64Path, tamperedARM64, 0o644); err != nil {
+		t.Fatalf("write tampered arm64 syso: %v", err)
+	}
+
+	if err := verifyArtifacts(tmpDir); err == nil {
+		t.Fatalf("expected error for 1-pixel-modified 256px PNG frame, got nil")
 	}
 }

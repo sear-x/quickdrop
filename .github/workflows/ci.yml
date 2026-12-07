@@ -37,10 +37,7 @@ jobs:
         run: go test -v ./...
 
       - name: Verify generated icon assets
-        shell: pwsh
-        run: |
-          go run ./tools/genicon
-          git diff --exit-code -- assets/icon/quickdrop.ico cmd/quickdrop/resource_windows_amd64.syso cmd/quickdrop/resource_windows_arm64.syso
+        run: go run ./tools/genicon -verify
 
       - name: Build
         run: go build ./cmd/quickdrop
