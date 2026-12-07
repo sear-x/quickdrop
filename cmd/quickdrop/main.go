@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/sear-x/quickdrop/internal/clipboard"
+	"github.com/sear-x/quickdrop/internal/config"
 	"github.com/sear-x/quickdrop/internal/desktop"
 	"github.com/sear-x/quickdrop/internal/netutil"
 	"github.com/sear-x/quickdrop/internal/qr"
@@ -29,33 +32,82 @@ import (
 
 func main() {
 	headlessFlag := flag.Bool("headless", false, "run HTTP server in terminal mode without opening the desktop window")
-	port := flag.Int("port", 8787, "TCP port to listen on")
-	defaultDir, dirErr := storage.DefaultDir()
-	dir := flag.String("dir", defaultDir, "folder where received photos and notes are saved")
+	configPathFlag := flag.String("config", "", "path to JSON config file (defaults to per-user config directory)")
+	portFlag := flag.Int("port", config.DefaultPort, "TCP port to listen on")
+	dirFlag := flag.String("dir", "", "folder where received photos and notes are saved")
+	autoCopyFlag := flag.Bool("auto-copy", false, "automatically copy received photos and notes to the clipboard")
 	hostOverride := flag.String("host", "", "optional LAN IP override for the phone URL")
 	flag.Parse()
 
 	headless := *headlessFlag
 
-	if dirErr != nil && *dir == "" {
-		fatalStartup(headless, "Could not determine default drop folder: %v", dirErr)
-	}
-	if *port < 1 || *port > 65535 {
-		fatalStartup(headless, "Invalid port %d: must be between 1 and 65535.", *port)
+	explicitFlags := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) {
+		explicitFlags[f.Name] = true
+	})
+
+	cfg := config.Default()
+	var configPath string
+	if explicitFlags["config"] {
+		configPath = *configPathFlag
+		loaded, err := config.Load(configPath, false)
+		if err != nil {
+			fatalStartup(headless, "Could not load config: %v", err)
+		}
+		cfg = loaded
+	} else if defPath, err := config.DefaultPath(); err == nil {
+		configPath = defPath
+		_ = config.EnsureDefaultFile(configPath)
+		loaded, loadErr := config.Load(configPath, true)
+		if loadErr != nil {
+			fatalStartup(headless, "Could not load config: %v", loadErr)
+		}
+		cfg = loaded
 	}
 
-	store, err := storage.NewStore(*dir)
+	preferredPort := cfg.Port
+	if explicitFlags["port"] {
+		preferredPort = *portFlag
+	}
+	if preferredPort < 1 || preferredPort > 65535 {
+		fatalStartup(headless, "Invalid port %d: must be between 1 and 65535.", preferredPort)
+	}
+
+	dropDir := cfg.SaveDir
+	if explicitFlags["dir"] {
+		dropDir = *dirFlag
+	}
+	if dropDir == "" {
+		defaultDir, dirErr := storage.DefaultDir()
+		if dirErr != nil {
+			fatalStartup(headless, "Could not determine default drop folder: %v", dirErr)
+		}
+		dropDir = defaultDir
+	}
+
+	autoCopy := cfg.AutoCopy
+	if explicitFlags["auto-copy"] {
+		autoCopy = *autoCopyFlag
+	}
+
+	store, err := storage.NewStore(dropDir)
 	if err != nil {
-		fatalStartup(headless, "Could not prepare drop folder %q: %v", *dir, err)
+		fatalStartup(headless, "Could not prepare drop folder %q: %v", dropDir, err)
 	}
 
-	sessionToken, err := token.Generate()
+	pairToken, err := config.EnsurePairToken(configPath, &cfg)
 	if err != nil {
-		fatalStartup(headless, "Could not generate session token: %v", err)
+		fatalStartup(headless, "Could not prepare pair token: %v", err)
 	}
 
-	lanIP := *hostOverride
-	if lanIP == "" {
+	lanIP := strings.TrimSpace(*hostOverride)
+	if explicitFlags["host"] || lanIP != "" {
+		validated, hostErr := validateHostOverride(lanIP)
+		if hostErr != nil {
+			fatalStartup(headless, "Invalid -host value %q: %v", *hostOverride, hostErr)
+		}
+		lanIP = validated
+	} else {
 		detected, err := netutil.DetectLANIP()
 		if err != nil {
 			fatalStartup(headless, "Could not detect local Wi-Fi IP (connect to Wi-Fi or pass -host): %v", err)
@@ -63,33 +115,47 @@ func main() {
 		lanIP = detected
 	}
 
-	listenAddr := fmt.Sprintf("0.0.0.0:%d", *port)
-	lanLn, err := net.Listen("tcp4", listenAddr)
+	lanLn, actualPort, fellBack, err := netutil.ListenWithFallback("0.0.0.0", preferredPort, netutil.DefaultPortFallbackAttempts)
 	if err != nil {
-		fatalStartup(headless, "Could not listen on %s: %v", listenAddr, err)
+		fatalStartup(headless, "Could not bind a local server port starting at %d: %v", preferredPort, err)
 	}
 
-	phoneURL := fmt.Sprintf("http://%s:%d/s/%s/", lanIP, *port, sessionToken)
+	phoneURL := formatPhoneURL(lanIP, actualPort, pairToken)
 
 	if headless {
-		runHeadless(lanLn, store, sessionToken, phoneURL)
+		runHeadless(lanLn, store, pairToken, phoneURL, preferredPort, actualPort, fellBack, autoCopy)
 		return
 	}
 
-	runDesktop(lanLn, store, sessionToken, phoneURL)
+	runDesktop(lanLn, store, configPath, lanIP, actualPort, pairToken, phoneURL, autoCopy)
 }
 
-func runHeadless(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL string) {
+func runHeadless(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL string, preferredPort, actualPort int, fellBack, autoCopy bool) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	copier := clipboard.NewSystemCopier()
+	var enqueueCopy func(storage.SavedItem)
+	stopAutoCopy := func() {}
+	if autoCopy {
+		enqueueCopy, stopAutoCopy = startAutoCopyWorker(ctx, copier, true)
+		defer stopAutoCopy()
+	}
+
 	handler := server.NewHandler(server.Config{
-		Token:  sessionToken,
-		Store:  store,
-		Assets: web.Assets,
+		Token:       sessionToken,
+		Store:       store,
+		Assets:      web.Assets,
+		ShutdownCtx: ctx,
 		OnItemReceived: func(item storage.SavedItem) {
 			if item.Kind == storage.KindNote {
 				fmt.Printf("[received note] %s (%d bytes): %s\n", item.Name, item.Size, item.Preview)
-				return
+			} else {
+				fmt.Printf("[received file] %s (%d bytes)\n", item.Name, item.Size)
 			}
-			fmt.Printf("[received file] %s (%d bytes)\n", item.Name, item.Size)
+			if enqueueCopy != nil {
+				enqueueCopy(item)
+			}
 		},
 	})
 
@@ -99,12 +165,15 @@ func runHeadless(lanLn net.Listener, store *storage.Store, sessionToken, phoneUR
 	}
 
 	fmt.Println("QuickDrop (headless) running")
+	if fellBack {
+		fmt.Printf("Port %d was busy; listening on port %d instead.\n", preferredPort, actualPort)
+	}
 	fmt.Printf("Phone URL:   %s\n", phoneURL)
 	fmt.Printf("Drop folder: %s\n", store.Dir())
+	if autoCopy {
+		fmt.Println("Auto-copy:   enabled")
+	}
 	fmt.Println("Press Ctrl+C to stop.")
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -122,10 +191,11 @@ func runHeadless(lanLn net.Listener, store *storage.Store, sessionToken, phoneUR
 	case <-ctx.Done():
 		fmt.Println("\nShutting down...")
 		shutdownServer(srv, 5*time.Second)
+		stopAutoCopy()
 	}
 }
 
-func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL string) {
+func runDesktop(lanLn net.Listener, store *storage.Store, configPath, lanIP string, actualPort int, pairToken, phoneURL string, autoCopy bool) {
 	uiToken, err := token.Generate()
 	if err != nil {
 		_ = lanLn.Close()
@@ -150,13 +220,28 @@ func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL
 	hub := desktop.NewHub()
 	defer hub.Close()
 
+	copier := clipboard.NewSystemCopier()
+	var enqueueCopy func(storage.SavedItem)
+	stopAutoCopy := func() {}
+	if autoCopy {
+		enqueueCopy, stopAutoCopy = startAutoCopyWorker(appCtx, copier, false)
+		defer stopAutoCopy()
+	}
+
 	lanHandler := server.NewHandler(server.Config{
-		Token:          sessionToken,
-		Store:          store,
-		Assets:         web.Assets,
-		OnItemReceived: hub.Add,
+		Token:       pairToken,
+		Store:       store,
+		Assets:      web.Assets,
+		ShutdownCtx: appCtx,
+		OnItemReceived: func(item storage.SavedItem) {
+			hub.Add(item)
+			if enqueueCopy != nil {
+				enqueueCopy(item)
+			}
+		},
 	})
 
+	var rotateMu sync.Mutex
 	uiHandler := desktop.NewHandler(desktop.Config{
 		UIToken:     uiToken,
 		PhoneURL:    phoneURL,
@@ -164,9 +249,36 @@ func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL
 		QRSVG:       qrSVG,
 		Assets:      web.Assets,
 		Hub:         hub,
-		Copier:      clipboard.NewSystemCopier(),
+		Copier:      copier,
 		Opener:      shell.NewSystemOpener(),
+		AutoCopy:    autoCopy,
 		ShutdownCtx: appCtx,
+		OnResetQR: func() (desktop.PairInfo, error) {
+			rotateMu.Lock()
+			defer rotateMu.Unlock()
+
+			newToken, err := token.Generate()
+			if err != nil {
+				return desktop.PairInfo{}, err
+			}
+			newPhoneURL := formatPhoneURL(lanIP, actualPort, newToken)
+			newQRSVG, err := qr.GenerateSVG(newPhoneURL)
+			if err != nil {
+				return desktop.PairInfo{}, err
+			}
+			if configPath != "" {
+				if err := config.SavePairToken(configPath, newToken); err != nil {
+					return desktop.PairInfo{}, err
+				}
+			}
+			if err := lanHandler.RotateToken(newToken); err != nil {
+				return desktop.PairInfo{}, err
+			}
+			return desktop.PairInfo{
+				PhoneURL: newPhoneURL,
+				QRSVG:    newQRSVG,
+			}, nil
+		},
 	})
 
 	lanSrv := &http.Server{
@@ -212,6 +324,7 @@ func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL
 		Height:    400,
 		MinWidth:  600,
 		MinHeight: 360,
+		IconID:    1,
 	})
 
 	// Immediately terminate active SSE streams and HTTP servers once the window closes.
@@ -219,6 +332,7 @@ func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL
 	hub.Close()
 	shutdownServer(uiSrv, 1*time.Second)
 	shutdownServer(lanSrv, 1*time.Second)
+	stopAutoCopy()
 	wg.Wait()
 
 	srvErrMu.Lock()
@@ -231,6 +345,86 @@ func runDesktop(lanLn net.Listener, store *storage.Store, sessionToken, phoneURL
 	if bgErr != nil {
 		fatalStartup(false, "%v", bgErr)
 	}
+}
+
+func startAutoCopyWorker(ctx context.Context, copier clipboard.Copier, logErrors bool) (func(storage.SavedItem), func()) {
+	ch := make(chan storage.SavedItem, 32)
+	stopCh := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopCh:
+				return
+			case item := <-ch:
+				if _, err := desktop.CopyItem(item, copier); err != nil && logErrors && !errors.Is(err, clipboard.ErrUnsupportedImageFormat) {
+					log.Printf("auto-copy skipped for %s: %v", item.Name, err)
+				}
+			}
+		}
+	}()
+
+	var stopOnce sync.Once
+	enqueue := func(item storage.SavedItem) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stopCh:
+			return
+		default:
+		}
+		select {
+		case <-ctx.Done():
+		case <-stopCh:
+		case ch <- item:
+		default:
+		}
+	}
+	stop := func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			wg.Wait()
+		})
+	}
+	return enqueue, stop
+}
+
+func validateHostOverride(raw string) (string, error) {
+	host := strings.TrimSpace(raw)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && len(host) >= 2 {
+		host = host[1 : len(host)-1]
+	}
+	if host == "" {
+		return "", errors.New("host cannot be empty")
+	}
+	if strings.Contains(host, "://") || strings.ContainsAny(host, " \t\r\n/?#@\\") {
+		return "", errors.New("pass a bare IP address or hostname without scheme, path, or whitespace")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String(), nil
+	}
+	if strings.Contains(host, ":") {
+		return "", errors.New("host must not include a port (use -port instead)")
+	}
+	if strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.HasPrefix(host, "-") || strings.HasSuffix(host, "-") || strings.Contains(host, "..") {
+		return "", errors.New("invalid hostname")
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '.' {
+			return "", fmt.Errorf("unsupported character %q in hostname", c)
+		}
+	}
+	return host, nil
+}
+
+func formatPhoneURL(host string, port int, pairToken string) string {
+	return fmt.Sprintf("http://%s/s/%s/", net.JoinHostPort(host, strconv.Itoa(port)), pairToken)
 }
 
 func shutdownServer(srv *http.Server, timeout time.Duration) {

@@ -25,3 +25,18 @@ func Match(expected, provided string) bool {
 	}
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) == 1
 }
+
+// Valid reports whether tok is a non-empty URL-safe session token of acceptable length.
+func Valid(tok string) bool {
+	if len(tok) < 16 || len(tok) > 128 {
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}

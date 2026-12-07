@@ -35,3 +35,31 @@ func TestGenerateAndMatch(t *testing.T) {
 		t.Fatal("Match should reject empty tokens")
 	}
 }
+
+func TestValid(t *testing.T) {
+	generated, err := Generate()
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	if !Valid(generated) {
+		t.Fatalf("Valid rejected generated token %q", generated)
+	}
+	if !Valid("custom-token_123") {
+		t.Fatal("Valid rejected valid 16-char URL-safe token")
+	}
+
+	invalid := []string{
+		"",
+		"short",
+		strings.Repeat("a", 129),
+		"has space 12345678",
+		"has/slash12345678",
+		"has?query12345678",
+		"has+plus=12345678",
+	}
+	for _, tok := range invalid {
+		if Valid(tok) {
+			t.Errorf("Valid(%q) = true, want false", tok)
+		}
+	}
+}

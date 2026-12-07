@@ -24,7 +24,21 @@ func (o *windowsOpener) OpenFolder(dir string) error {
 	if err != nil {
 		return err
 	}
-	return launchExplorer(fmt.Sprintf(`explorer.exe "%s"`, abs))
+	return launchExplorer(formatOpenFolderCmdLine(abs))
+}
+
+func formatOpenFolderCmdLine(abs string) string {
+	if strings.HasSuffix(abs, `\`) {
+		if !strings.ContainsAny(abs, " \t") {
+			return fmt.Sprintf("explorer.exe %s", abs)
+		}
+		trimmed := strings.TrimRight(abs, `\`)
+		if trimmed != "" && !strings.HasSuffix(trimmed, ":") {
+			return fmt.Sprintf(`explorer.exe "%s"`, trimmed)
+		}
+		return fmt.Sprintf("explorer.exe %s", abs)
+	}
+	return fmt.Sprintf(`explorer.exe "%s"`, abs)
 }
 
 func (o *windowsOpener) RevealFile(path, fallbackDir string) error {

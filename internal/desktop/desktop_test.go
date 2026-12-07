@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,9 +72,23 @@ func (m *mockOpener) RevealFile(path, fallbackDir string) error {
 	return nil
 }
 
-func newTestDesktopHandler(t *testing.T, ctx context.Context) (http.Handler, *desktop.Hub, *mockCopier, *mockOpener, string) {
+func testTempDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o755)
+			}
+			return nil
+		})
+	})
+	return dir
+}
+
+func newTestDesktopHandler(t *testing.T, ctx context.Context) (http.Handler, *desktop.Hub, *mockCopier, *mockOpener, string) {
+	t.Helper()
+	dir := testTempDir(t)
 	hub := desktop.NewHub()
 	copier := &mockCopier{}
 	opener := &mockOpener{}
@@ -87,6 +102,7 @@ func newTestDesktopHandler(t *testing.T, ctx context.Context) (http.Handler, *de
 		Hub:         hub,
 		Copier:      copier,
 		Opener:      opener,
+		AutoCopy:    true,
 		ShutdownCtx: ctx,
 	})
 	return h, hub, copier, opener, dir
@@ -148,10 +164,14 @@ func TestStateAndCopyAndOpenFolderActions(t *testing.T) {
 		PhoneURL string              `json:"phoneURL"`
 		DropDir  string              `json:"dropDir"`
 		QRSVG    string              `json:"qrSvg"`
+		AutoCopy bool                `json:"autoCopy"`
 		Items    []storage.SavedItem `json:"items"`
 	}
 	if err := json.Unmarshal(recState.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
+	}
+	if !st.AutoCopy {
+		t.Fatalf("expected AutoCopy=true in /state")
 	}
 	if len(st.Items) != 2 || st.Items[0].ID != photoItem.ID || st.Items[1].ID != noteItem.ID {
 		t.Fatalf("unexpected state items order: %+v", st.Items)
@@ -199,8 +219,9 @@ func TestStateAndCopyAndOpenFolderActions(t *testing.T) {
 	if recReveal.Code != http.StatusOK {
 		t.Fatalf("reveal returned %d", recReveal.Code)
 	}
-	if len(opener.revealedArgs) != 1 || opener.revealedArgs[0] != [2]string{photoItem.Path, dir} {
-		t.Fatalf("revealedArgs = %+v", opener.revealedArgs)
+	photoDayDir := filepath.Dir(photoItem.Path)
+	if len(opener.revealedArgs) != 1 || opener.revealedArgs[0] != [2]string{photoItem.Path, photoDayDir} {
+		t.Fatalf("revealedArgs = %+v, want [%s %s]", opener.revealedArgs, photoItem.Path, photoDayDir)
 	}
 
 	reqOpen := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/open-folder", nil)
@@ -211,7 +232,7 @@ func TestStateAndCopyAndOpenFolderActions(t *testing.T) {
 		t.Fatalf("open-folder returned %d", recOpen.Code)
 	}
 	if len(opener.openedDirs) != 1 || opener.openedDirs[0] != dir {
-		t.Fatalf("openedDirs = %+v", opener.openedDirs)
+		t.Fatalf("openedDirs = %+v, want [%s]", opener.openedDirs, dir)
 	}
 
 	// Thumbnail GET returns file bytes.
@@ -229,6 +250,205 @@ func TestStateAndCopyAndOpenFolderActions(t *testing.T) {
 	h.ServeHTTP(recMissing, reqMissing)
 	if recMissing.Code != http.StatusNotFound {
 		t.Fatalf("missing item copy returned %d, want 404", recMissing.Code)
+	}
+}
+
+func TestOpenFolderAlwaysTargetsRootDropDir(t *testing.T) {
+	h, hub, _, opener, dir := newTestDesktopHandler(t, context.Background())
+	defer hub.Close()
+
+	postOpen := func() {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/open-folder", nil)
+		req.Header.Set("X-QuickDrop-UI", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("open-folder returned %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	postReveal := func(id string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/items/"+id+"/open-folder", nil)
+		req.Header.Set("X-QuickDrop-UI", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reveal returned %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// 1. Empty session opens root drop dir.
+	postOpen()
+	if len(opener.openedDirs) != 1 || opener.openedDirs[0] != dir {
+		t.Fatalf("empty session openedDirs = %+v, want [%s]", opener.openedDirs, dir)
+	}
+
+	// 2. Receiving an item in a dated subfolder still opens root drop dir for top Open Folder.
+	day1Dir := filepath.Join(dir, "2026-12 Dec", "07 Mon")
+	if err := os.MkdirAll(day1Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	day1Path := filepath.Join(day1Dir, "a.jpg")
+	if err := os.WriteFile(day1Path, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hub.Add(storage.SavedItem{ID: "day-1", Kind: storage.KindFile, Name: "a.jpg", Path: day1Path})
+
+	postOpen()
+	if len(opener.openedDirs) != 2 || opener.openedDirs[1] != dir {
+		t.Fatalf("day1 openedDirs = %+v, want [%s]", opener.openedDirs, dir)
+	}
+
+	// 3. Receiving a newer item on another day still opens root drop dir.
+	day2Dir := filepath.Join(dir, "2026-12 Dec", "08 Tue")
+	if err := os.MkdirAll(day2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	day2Path := filepath.Join(day2Dir, "b.jpg")
+	if err := os.WriteFile(day2Path, []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hub.Add(storage.SavedItem{ID: "day-2", Kind: storage.KindFile, Name: "b.jpg", Path: day2Path})
+
+	postOpen()
+	if len(opener.openedDirs) != 3 || opener.openedDirs[2] != dir {
+		t.Fatalf("day2 openedDirs = %+v, want [%s]", opener.openedDirs, dir)
+	}
+
+	// 4. Per-row reveal continues to reveal the item in its day folder and falls back to root if deleted.
+	postReveal("day-2")
+	if len(opener.revealedArgs) != 1 || opener.revealedArgs[0] != [2]string{day2Path, day2Dir} {
+		t.Fatalf("revealedArgs = %+v, want [%s %s]", opener.revealedArgs, day2Path, day2Dir)
+	}
+	if err := os.RemoveAll(day2Dir); err != nil {
+		t.Fatal(err)
+	}
+	postReveal("day-2")
+	if len(opener.revealedArgs) != 2 || opener.revealedArgs[1] != [2]string{day2Path, dir} {
+		t.Fatalf("deleted day2 fallback revealedArgs = %+v, want [%s %s]", opener.revealedArgs, day2Path, dir)
+	}
+}
+
+func TestCopyURLEndpoint(t *testing.T) {
+	dir := testTempDir(t)
+	hub := desktop.NewHub()
+	defer hub.Close()
+	copier := &mockCopier{}
+
+	initialURL := "http://192.168.1.50:8787/s/initial-tok-123/"
+	rotatedURL := "http://192.168.1.50:8787/s/rotated-tok-789/"
+
+	h := desktop.NewHandler(desktop.Config{
+		UIToken:  testUIToken,
+		PhoneURL: initialURL,
+		DropDir:  dir,
+		QRSVG:    "<svg></svg>",
+		Assets:   web.Assets,
+		Hub:      hub,
+		Copier:   copier,
+		OnResetQR: func() (desktop.PairInfo, error) {
+			return desktop.PairInfo{
+				PhoneURL: rotatedURL,
+				QRSVG:    "<svg><rect/></svg>",
+			}, nil
+		},
+	})
+
+	// 1. Wrong method -> 405.
+	recMethod := httptest.NewRecorder()
+	h.ServeHTTP(recMethod, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/copy-url", nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET copy-url returned %d, want 405", recMethod.Code)
+	}
+
+	// 2. Missing UI header -> 403.
+	recNoHdr := httptest.NewRecorder()
+	h.ServeHTTP(recNoHdr, httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/copy-url", nil))
+	if recNoHdr.Code != http.StatusForbidden {
+		t.Fatalf("POST copy-url without header returned %d, want 403", recNoHdr.Code)
+	}
+
+	// 3. Wrong UI token -> 404.
+	reqBadTok := httptest.NewRequest(http.MethodPost, "/ui/wrong/copy-url", nil)
+	reqBadTok.Header.Set("X-QuickDrop-UI", "1")
+	recBadTok := httptest.NewRecorder()
+	h.ServeHTTP(recBadTok, reqBadTok)
+	if recBadTok.Code != http.StatusNotFound {
+		t.Fatalf("POST copy-url with wrong token returned %d, want 404", recBadTok.Code)
+	}
+
+	// 4. Copies initial PhoneURL.
+	reqCopy1 := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/copy-url", nil)
+	reqCopy1.Header.Set("X-QuickDrop-UI", "1")
+	recCopy1 := httptest.NewRecorder()
+	h.ServeHTTP(recCopy1, reqCopy1)
+	if recCopy1.Code != http.StatusOK {
+		t.Fatalf("POST copy-url returned %d: %s", recCopy1.Code, recCopy1.Body.String())
+	}
+	if len(copier.copiedTexts) != 1 || copier.copiedTexts[0] != initialURL {
+		t.Fatalf("copiedTexts = %+v, want [%q]", copier.copiedTexts, initialURL)
+	}
+
+	// 5. After reset-qr, copies rotated PhoneURL.
+	reqReset := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/reset-qr", nil)
+	reqReset.Header.Set("X-QuickDrop-UI", "1")
+	recReset := httptest.NewRecorder()
+	h.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("POST reset-qr returned %d: %s", recReset.Code, recReset.Body.String())
+	}
+
+	reqCopy2 := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/copy-url", nil)
+	reqCopy2.Header.Set("X-QuickDrop-UI", "1")
+	recCopy2 := httptest.NewRecorder()
+	h.ServeHTTP(recCopy2, reqCopy2)
+	if recCopy2.Code != http.StatusOK {
+		t.Fatalf("POST copy-url after reset returned %d: %s", recCopy2.Code, recCopy2.Body.String())
+	}
+	if len(copier.copiedTexts) != 2 || copier.copiedTexts[1] != rotatedURL {
+		t.Fatalf("copiedTexts after reset = %+v, want second [%q]", copier.copiedTexts, rotatedURL)
+	}
+}
+
+func TestCopyItemHelper(t *testing.T) {
+	dir := testTempDir(t)
+	store, err := storage.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	noteItem, err := store.SaveNote("Quick note line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	photoItem, err := store.SaveFile("pic.jpg", "image/jpeg", strings.NewReader("jpeg-data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	copier := &mockCopier{}
+
+	msg, err := desktop.CopyItem(noteItem, copier)
+	if err != nil || msg != "Copied note to clipboard" {
+		t.Fatalf("CopyItem note = (%q, %v)", msg, err)
+	}
+	if len(copier.copiedTexts) != 1 || copier.copiedTexts[0] != "Quick note line" {
+		t.Fatalf("copiedTexts = %+v", copier.copiedTexts)
+	}
+
+	msg, err = desktop.CopyItem(photoItem, copier)
+	if err != nil || msg != "Copied photo to clipboard" {
+		t.Fatalf("CopyItem photo = (%q, %v)", msg, err)
+	}
+	if len(copier.copiedPaths) != 1 || copier.copiedPaths[0] != photoItem.Path {
+		t.Fatalf("copiedPaths = %+v", copier.copiedPaths)
+	}
+
+	copier.imageErr = clipboard.ErrUnsupportedImageFormat
+	if _, err := desktop.CopyItem(photoItem, copier); !errors.Is(err, clipboard.ErrUnsupportedImageFormat) {
+		t.Fatalf("expected ErrUnsupportedImageFormat, got %v", err)
 	}
 }
 
@@ -361,5 +581,378 @@ func TestLiveSSEEventsAndCleanClose(t *testing.T) {
 	case <-readDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("SSE stream reader did not close promptly after Hub.Close()")
+	}
+}
+
+func TestResetQREndpoint(t *testing.T) {
+	dir := testTempDir(t)
+	hub := desktop.NewHub()
+	defer hub.Close()
+
+	var resetErr error
+	nextInfo := desktop.PairInfo{
+		PhoneURL: "http://192.168.1.50:8787/s/rotated-tok-789/",
+		QRSVG:    "<svg><rect id=\"new\"/></svg>",
+	}
+
+	h := desktop.NewHandler(desktop.Config{
+		UIToken:  testUIToken,
+		PhoneURL: "http://192.168.1.50:8787/s/initial-tok-123/",
+		DropDir:  dir,
+		QRSVG:    "<svg><rect id=\"old\"/></svg>",
+		Assets:   web.Assets,
+		Hub:      hub,
+		OnResetQR: func() (desktop.PairInfo, error) {
+			if resetErr != nil {
+				return desktop.PairInfo{}, resetErr
+			}
+			return nextInfo, nil
+		},
+	})
+
+	// 1. Wrong method -> 405.
+	recMethod := httptest.NewRecorder()
+	h.ServeHTTP(recMethod, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/reset-qr", nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET reset-qr returned %d, want 405", recMethod.Code)
+	}
+
+	// 2. Missing UI header -> 403.
+	recNoHdr := httptest.NewRecorder()
+	h.ServeHTTP(recNoHdr, httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/reset-qr", nil))
+	if recNoHdr.Code != http.StatusForbidden {
+		t.Fatalf("POST reset-qr without header returned %d, want 403", recNoHdr.Code)
+	}
+
+	// 3. Wrong UI token -> 404.
+	reqBadTok := httptest.NewRequest(http.MethodPost, "/ui/wrong/reset-qr", nil)
+	reqBadTok.Header.Set("X-QuickDrop-UI", "1")
+	recBadTok := httptest.NewRecorder()
+	h.ServeHTTP(recBadTok, reqBadTok)
+	if recBadTok.Code != http.StatusNotFound {
+		t.Fatalf("POST reset-qr with wrong token returned %d, want 404", recBadTok.Code)
+	}
+
+	// 4. Error from OnResetQR -> 500, previous /state intact.
+	resetErr = errors.New("disk full")
+	reqFail := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/reset-qr", nil)
+	reqFail.Header.Set("X-QuickDrop-UI", "1")
+	recFail := httptest.NewRecorder()
+	h.ServeHTTP(recFail, reqFail)
+	if recFail.Code != http.StatusInternalServerError {
+		t.Fatalf("POST reset-qr failure returned %d, want 500", recFail.Code)
+	}
+
+	recStateBefore := httptest.NewRecorder()
+	h.ServeHTTP(recStateBefore, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/state", nil))
+	var stateBefore struct {
+		PhoneURL string `json:"phoneURL"`
+		QRSVG    string `json:"qrSvg"`
+	}
+	if err := json.Unmarshal(recStateBefore.Body.Bytes(), &stateBefore); err != nil {
+		t.Fatal(err)
+	}
+	if stateBefore.PhoneURL != "http://192.168.1.50:8787/s/initial-tok-123/" {
+		t.Fatalf("PhoneURL changed on failed reset: %q", stateBefore.PhoneURL)
+	}
+
+	// 5. Success -> 200 with updated PairInfo and /state reflects new values.
+	resetErr = nil
+	reqOK := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/reset-qr", nil)
+	reqOK.Header.Set("X-QuickDrop-UI", "1")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("POST reset-qr returned %d: %s", recOK.Code, recOK.Body.String())
+	}
+
+	var resetResp struct {
+		OK       bool   `json:"ok"`
+		Message  string `json:"message"`
+		PhoneURL string `json:"phoneURL"`
+		QRSVG    string `json:"qrSvg"`
+	}
+	if err := json.Unmarshal(recOK.Body.Bytes(), &resetResp); err != nil {
+		t.Fatal(err)
+	}
+	if !resetResp.OK || resetResp.PhoneURL != nextInfo.PhoneURL || resetResp.QRSVG != nextInfo.QRSVG {
+		t.Fatalf("unexpected reset response: %+v", resetResp)
+	}
+
+	recStateAfter := httptest.NewRecorder()
+	h.ServeHTTP(recStateAfter, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/state", nil))
+	var stateAfter struct {
+		PhoneURL string `json:"phoneURL"`
+		QRSVG    string `json:"qrSvg"`
+	}
+	if err := json.Unmarshal(recStateAfter.Body.Bytes(), &stateAfter); err != nil {
+		t.Fatal(err)
+	}
+	if stateAfter.PhoneURL != nextInfo.PhoneURL || stateAfter.QRSVG != nextInfo.QRSVG {
+		t.Fatalf("state after reset = %+v, want %+v", stateAfter, nextInfo)
+	}
+}
+
+func TestDismissAndClearAreUIOnly(t *testing.T) {
+	h, hub, _, _, dir := newTestDesktopHandler(t, context.Background())
+	defer hub.Close()
+
+	store, err := storage.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	noteItem, err := store.SaveNote("Keep this file on disk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	photoItem, err := store.SaveFile("pic.png", "image/png", strings.NewReader("png-bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Add(noteItem)
+	hub.Add(photoItem)
+
+	// Method, header, token, and missing-item checks on dismiss.
+	recMethod := httptest.NewRecorder()
+	h.ServeHTTP(recMethod, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+photoItem.ID+"/dismiss", nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET dismiss returned %d, want 405", recMethod.Code)
+	}
+
+	recNoHdr := httptest.NewRecorder()
+	h.ServeHTTP(recNoHdr, httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/items/"+photoItem.ID+"/dismiss", nil))
+	if recNoHdr.Code != http.StatusForbidden {
+		t.Fatalf("POST dismiss without UI header returned %d, want 403", recNoHdr.Code)
+	}
+
+	reqBadTok := httptest.NewRequest(http.MethodPost, "/ui/wrong/items/"+photoItem.ID+"/dismiss", nil)
+	reqBadTok.Header.Set("X-QuickDrop-UI", "1")
+	recBadTok := httptest.NewRecorder()
+	h.ServeHTTP(recBadTok, reqBadTok)
+	if recBadTok.Code != http.StatusNotFound {
+		t.Fatalf("POST dismiss with wrong token returned %d, want 404", recBadTok.Code)
+	}
+
+	reqMissing := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/items/nonexistent/dismiss", nil)
+	reqMissing.Header.Set("X-QuickDrop-UI", "1")
+	recMissing := httptest.NewRecorder()
+	h.ServeHTTP(recMissing, reqMissing)
+	if recMissing.Code != http.StatusNotFound {
+		t.Fatalf("POST dismiss missing item returned %d, want 404", recMissing.Code)
+	}
+
+	// Dismiss photo from UI list and confirm disk file remains intact.
+	reqDismiss := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/items/"+photoItem.ID+"/dismiss", nil)
+	reqDismiss.Header.Set("X-QuickDrop-UI", "1")
+	recDismiss := httptest.NewRecorder()
+	h.ServeHTTP(recDismiss, reqDismiss)
+	if recDismiss.Code != http.StatusOK {
+		t.Fatalf("POST dismiss returned %d: %s", recDismiss.Code, recDismiss.Body.String())
+	}
+
+	recStateAfterDismiss := httptest.NewRecorder()
+	h.ServeHTTP(recStateAfterDismiss, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/state", nil))
+	var state1 struct {
+		Items []storage.SavedItem `json:"items"`
+	}
+	if err := json.Unmarshal(recStateAfterDismiss.Body.Bytes(), &state1); err != nil {
+		t.Fatal(err)
+	}
+	if len(state1.Items) != 1 || state1.Items[0].ID != noteItem.ID {
+		t.Fatalf("items after dismiss = %+v, want only [%s]", state1.Items, noteItem.ID)
+	}
+	if _, err := os.Stat(photoItem.Path); err != nil {
+		t.Fatalf("expected dismissed photo to remain on disk: %v", err)
+	}
+
+	// Method, header, and token checks on clear.
+	recClearGet := httptest.NewRecorder()
+	h.ServeHTTP(recClearGet, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/clear", nil))
+	if recClearGet.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET clear returned %d, want 405", recClearGet.Code)
+	}
+
+	recClearNoHdr := httptest.NewRecorder()
+	h.ServeHTTP(recClearNoHdr, httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/clear", nil))
+	if recClearNoHdr.Code != http.StatusForbidden {
+		t.Fatalf("POST clear without UI header returned %d, want 403", recClearNoHdr.Code)
+	}
+
+	reqClearBadTok := httptest.NewRequest(http.MethodPost, "/ui/wrong/clear", nil)
+	reqClearBadTok.Header.Set("X-QuickDrop-UI", "1")
+	recClearBadTok := httptest.NewRecorder()
+	h.ServeHTTP(recClearBadTok, reqClearBadTok)
+	if recClearBadTok.Code != http.StatusNotFound {
+		t.Fatalf("POST clear with wrong token returned %d, want 404", recClearBadTok.Code)
+	}
+
+	// Clear UI list and confirm both files remain intact on disk.
+	reqClear := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/clear", nil)
+	reqClear.Header.Set("X-QuickDrop-UI", "1")
+	recClear := httptest.NewRecorder()
+	h.ServeHTTP(recClear, reqClear)
+	if recClear.Code != http.StatusOK {
+		t.Fatalf("POST clear returned %d: %s", recClear.Code, recClear.Body.String())
+	}
+
+	recStateAfterClear := httptest.NewRecorder()
+	h.ServeHTTP(recStateAfterClear, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/state", nil))
+	var state2 struct {
+		Items []storage.SavedItem `json:"items"`
+	}
+	if err := json.Unmarshal(recStateAfterClear.Body.Bytes(), &state2); err != nil {
+		t.Fatal(err)
+	}
+	if len(state2.Items) != 0 {
+		t.Fatalf("items after clear = %+v, want empty", state2.Items)
+	}
+	if _, err := os.Stat(photoItem.Path); err != nil {
+		t.Fatalf("expected cleared photo to remain on disk: %v", err)
+	}
+	if _, err := os.Stat(noteItem.Path); err != nil {
+		t.Fatalf("expected cleared note to remain on disk: %v", err)
+	}
+}
+
+func TestNoteFileEndpointServesFullMultilineText(t *testing.T) {
+	h, hub, _, _, dir := newTestDesktopHandler(t, context.Background())
+	defer hub.Close()
+
+	store, err := storage.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fullNote := strings.Repeat("Line one of a longer note. ", 10) + "\nLine two\nLine three"
+	noteItem, err := store.SaveNote(fullNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Add(noteItem)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+noteItem.ID+"/file", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET note file returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain") {
+		t.Fatalf("Content-Type = %q, want text/plain", ct)
+	}
+	if !strings.Contains(rec.Body.String(), fullNote) {
+		t.Fatalf("note file body did not contain full multi-line note")
+	}
+
+	if err := os.Remove(noteItem.Path); err != nil {
+		t.Fatal(err)
+	}
+	recGone := httptest.NewRecorder()
+	h.ServeHTTP(recGone, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+noteItem.ID+"/file", nil))
+	if recGone.Code != http.StatusNotFound {
+		t.Fatalf("GET missing note file returned %d, want 404", recGone.Code)
+	}
+}
+
+func TestEmbeddedDesktopAssetsContainPolishControls(t *testing.T) {
+	h, hub, _, _, _ := newTestDesktopHandler(t, context.Background())
+	defer hub.Close()
+
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/ui/" + testUIToken + "/", []string{"previewModal", "clearListBtn", "Same Wi-Fi required", "feedFadeBottom"}},
+		{"/ui/" + testUIToken + "/assets/style.css", []string{".preview-modal", ".feed-fade-bottom", ".remove-row-btn"}},
+		{"/ui/" + testUIToken + "/assets/app.js", []string{"Text note", "openPreview", "/dismiss", "/clear"}},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d, want 200", tc.path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, w := range tc.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("GET %s missing %q", tc.path, w)
+			}
+		}
+	}
+}
+
+func TestDesktopCSPAndSafeFileServing(t *testing.T) {
+	h, hub, _, _, dir := newTestDesktopHandler(t, context.Background())
+	defer hub.Close()
+
+	store, err := storage.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. UI root sets Content-Security-Policy.
+	recUI := httptest.NewRecorder()
+	h.ServeHTTP(recUI, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/", nil))
+	if recUI.Code != http.StatusOK {
+		t.Fatalf("GET UI root returned %d", recUI.Code)
+	}
+	if csp := recUI.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
+		t.Fatalf("UI root CSP = %q, want default-src 'self'", csp)
+	}
+
+	// 2. HTML/SVG upload cannot be served inline with active content-type.
+	htmlItem, err := store.SaveFile("payload.html", "text/html", strings.NewReader("<html><script>alert(1)</script></html>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svgItem, err := store.SaveFile("vector.svg", "image/svg+xml", strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Real 1x1 PNG header/bytes.
+	pngBytes := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+		0x89,
+	}
+	pngItem, err := store.SaveFile("pixel.png", "application/octet-stream", strings.NewReader(string(pngBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hub.Add(htmlItem)
+	hub.Add(svgItem)
+	hub.Add(pngItem)
+
+	for _, id := range []string{htmlItem.ID, svgItem.ID} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+id+"/file", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET file %s returned %d", id, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/octet-stream" {
+			t.Errorf("GET file %s Content-Type = %q, want application/octet-stream", id, ct)
+		}
+		if cd := rec.Header().Get("Content-Disposition"); cd != "attachment" {
+			t.Errorf("GET file %s Content-Disposition = %q, want attachment", id, cd)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; sandbox" {
+			t.Errorf("GET file %s CSP = %q, want default-src 'none'; sandbox", id, csp)
+		}
+	}
+
+	recPNG := httptest.NewRecorder()
+	h.ServeHTTP(recPNG, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+pngItem.ID+"/file", nil))
+	if recPNG.Code != http.StatusOK {
+		t.Fatalf("GET real PNG returned %d", recPNG.Code)
+	}
+	if ct := recPNG.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("GET real PNG Content-Type = %q, want image/png", ct)
+	}
+	if cd := recPNG.Header().Get("Content-Disposition"); cd != "inline" {
+		t.Errorf("GET real PNG Content-Disposition = %q, want inline", cd)
+	}
+	if csp := recPNG.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; sandbox" {
+		t.Errorf("GET real PNG CSP = %q, want default-src 'none'; sandbox", csp)
 	}
 }

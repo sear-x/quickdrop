@@ -12,6 +12,7 @@ type Options struct {
 	Height    int
 	MinWidth  int
 	MinHeight int
+	IconID    uint
 	Debug     bool
 }
 

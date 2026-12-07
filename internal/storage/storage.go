@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -43,8 +45,9 @@ type SavedItem struct {
 
 // Store writes received files and notes into a target directory without overwriting existing files.
 type Store struct {
-	dir string
-	now func() time.Time
+	dir    string
+	now    func() time.Time
+	viewMu sync.Mutex
 }
 
 var reservedWindowsNames = map[string]struct{}{
@@ -98,16 +101,22 @@ func (s *Store) Dir() string {
 	return s.dir
 }
 
-// SaveFile streams r into a unique non-existing file inside the store directory.
+// SaveFile streams r into a unique non-existing file inside the dated store directory.
 func (s *Store) SaveFile(originalName, contentType string, r io.Reader) (SavedItem, error) {
 	if r == nil {
 		return SavedItem{}, errors.New("reader cannot be nil")
 	}
 
 	now := s.now()
+	targetDir := s.dayDir(now)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return SavedItem{}, err
+	}
+
 	stem, ext := normalizeFileParts(originalName, contentType, now)
-	f, finalName, fullPath, err := s.createUniqueFile(stem, ext)
+	f, finalName, fullPath, err := s.createUniqueFile(targetDir, stem, ext)
 	if err != nil {
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, err
 	}
 
@@ -115,12 +124,16 @@ func (s *Store) SaveFile(originalName, contentType string, r io.Reader) (SavedIt
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(fullPath)
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, copyErr
 	}
 	if closeErr != nil {
 		_ = os.Remove(fullPath)
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, closeErr
 	}
+
+	s.ensurePicturesFolderView(targetDir)
 
 	ct := strings.TrimSpace(contentType)
 	if ct == "" {
@@ -146,9 +159,15 @@ func (s *Store) SaveNote(text string) (SavedItem, error) {
 	}
 
 	now := s.now()
+	targetDir := s.dayDir(now)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return SavedItem{}, err
+	}
+
 	stem := "note-" + now.Format("20060102-150405")
-	f, finalName, fullPath, err := s.createUniqueFile(stem, ".txt")
+	f, finalName, fullPath, err := s.createUniqueFile(targetDir, stem, ".txt")
 	if err != nil {
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, err
 	}
 
@@ -157,12 +176,16 @@ func (s *Store) SaveNote(text string) (SavedItem, error) {
 	closeErr := f.Close()
 	if writeErr != nil {
 		_ = os.Remove(fullPath)
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, writeErr
 	}
 	if closeErr != nil {
 		_ = os.Remove(fullPath)
+		cleanupEmptySubdirs(targetDir, s.dir)
 		return SavedItem{}, closeErr
 	}
+
+	s.ensurePicturesFolderView(targetDir)
 
 	return SavedItem{
 		ID:          newItemID(),
@@ -221,7 +244,14 @@ func SanitizeFilename(raw string) string {
 		return ext
 	}
 
-	if _, isReserved := reservedWindowsNames[strings.ToUpper(stem)]; isReserved {
+	firstSeg := stem
+	if dot := strings.IndexByte(stem, '.'); dot != -1 {
+		firstSeg = stem[:dot]
+	}
+	firstSeg = strings.TrimRight(firstSeg, " ")
+	if _, isReserved := reservedWindowsNames[strings.ToUpper(firstSeg)]; isReserved {
+		stem = "_" + stem
+	} else if strings.EqualFold(stem+ext, "desktop.ini") {
 		stem = "_" + stem
 	}
 
@@ -250,15 +280,43 @@ func extFromContentType(contentType string) string {
 	return ""
 }
 
-func (s *Store) createUniqueFile(stem, ext string) (*os.File, string, string, error) {
+func (s *Store) dayDir(t time.Time) string {
+	return filepath.Join(s.dir, t.Format("2006-01 Jan"), t.Format("02 Mon"))
+}
+
+func (s *Store) ensurePicturesFolderView(dir string) {
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
+	_ = configurePicturesFolder(dir)
+}
+
+func cleanupEmptySubdirs(targetDir, rootDir string) {
+	cleanRoot := filepath.Clean(rootDir)
+	for cur := filepath.Clean(targetDir); cur != cleanRoot && cur != "." && cur != string(filepath.Separator); {
+		if err := os.Remove(cur); err != nil {
+			return
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return
+		}
+		cur = parent
+	}
+}
+
+func (s *Store) createUniqueFile(dir, stem, ext string) (*os.File, string, string, error) {
+	baseStem, startNum, hasSuffix := splitNumericSuffix(stem)
 	for i := 1; i <= maxUniqueAttempts; i++ {
 		var candidate string
-		if i == 1 {
+		switch {
+		case i == 1:
 			candidate = stem + ext
-		} else {
+		case hasSuffix:
+			candidate = fmt.Sprintf("%s (%d)%s", baseStem, startNum+i-1, ext)
+		default:
 			candidate = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
-		fullPath := filepath.Join(s.dir, candidate)
+		fullPath := filepath.Join(dir, candidate)
 		f, err := os.OpenFile(fullPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
 			return f, candidate, fullPath, nil
@@ -268,6 +326,22 @@ func (s *Store) createUniqueFile(stem, ext string) (*os.File, string, string, er
 		}
 	}
 	return nil, "", "", fmt.Errorf("could not allocate unique filename for %s%s", stem, ext)
+}
+
+func splitNumericSuffix(stem string) (string, int, bool) {
+	if !strings.HasSuffix(stem, ")") {
+		return "", 0, false
+	}
+	openIdx := strings.LastIndex(stem, " (")
+	if openIdx <= 0 {
+		return "", 0, false
+	}
+	numStr := stem[openIdx+2 : len(stem)-1]
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n < 2 {
+		return "", 0, false
+	}
+	return stem[:openIdx], n, true
 }
 
 func extractBasename(raw string) string {

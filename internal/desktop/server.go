@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/sear-x/quickdrop/internal/clipboard"
 	"github.com/sear-x/quickdrop/internal/server"
@@ -19,6 +21,12 @@ import (
 )
 
 const uiHeaderName = "X-QuickDrop-UI"
+
+// PairInfo describes the current phone pairing URL and its rendered QR SVG.
+type PairInfo struct {
+	PhoneURL string `json:"phoneURL"`
+	QRSVG    string `json:"qrSvg"`
+}
 
 // Config configures the token-scoped loopback desktop UI handler.
 type Config struct {
@@ -30,6 +38,8 @@ type Config struct {
 	Hub         *Hub
 	Copier      clipboard.Copier
 	Opener      shell.Opener
+	AutoCopy    bool
+	OnResetQR   func() (PairInfo, error)
 	ShutdownCtx context.Context
 }
 
@@ -37,6 +47,7 @@ type stateResponse struct {
 	PhoneURL string              `json:"phoneURL"`
 	DropDir  string              `json:"dropDir"`
 	QRSVG    string              `json:"qrSvg"`
+	AutoCopy bool                `json:"autoCopy"`
 	Items    []storage.SavedItem `json:"items"`
 }
 
@@ -46,8 +57,21 @@ type actionResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
+type resetQRResponse struct {
+	OK       bool   `json:"ok"`
+	Message  string `json:"message,omitempty"`
+	PhoneURL string `json:"phoneURL,omitempty"`
+	QRSVG    string `json:"qrSvg,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 // NewHandler constructs an HTTP handler scoped strictly to /ui/<uiToken>/.
 func NewHandler(cfg Config) http.Handler {
+	var pairMu sync.RWMutex
+	var resetMu sync.Mutex
+	phoneURL := cfg.PhoneURL
+	qrSVG := cfg.QRSVG
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
 
@@ -83,11 +107,43 @@ func NewHandler(cfg Config) http.Handler {
 				methodNotAllowed(w, http.MethodGet)
 				return
 			}
+			pairMu.RLock()
+			curPhoneURL := phoneURL
+			curQRSVG := qrSVG
+			pairMu.RUnlock()
 			writeJSON(w, http.StatusOK, stateResponse{
-				PhoneURL: cfg.PhoneURL,
+				PhoneURL: curPhoneURL,
 				DropDir:  cfg.DropDir,
-				QRSVG:    cfg.QRSVG,
+				QRSVG:    curQRSVG,
+				AutoCopy: cfg.AutoCopy,
 				Items:    cfg.Hub.Items(),
+			})
+		case "reset-qr":
+			if !requireUIActionPost(w, r) {
+				return
+			}
+			if cfg.OnResetQR == nil {
+				writeActionError(w, http.StatusInternalServerError, "QR reset is unavailable.")
+				return
+			}
+			resetMu.Lock()
+			info, err := cfg.OnResetQR()
+			if err == nil {
+				pairMu.Lock()
+				phoneURL = info.PhoneURL
+				qrSVG = info.QRSVG
+				pairMu.Unlock()
+			}
+			resetMu.Unlock()
+			if err != nil {
+				writeActionError(w, http.StatusInternalServerError, "Could not reset QR code.")
+				return
+			}
+			writeJSON(w, http.StatusOK, resetQRResponse{
+				OK:       true,
+				Message:  "QR code reset",
+				PhoneURL: info.PhoneURL,
+				QRSVG:    info.QRSVG,
 			})
 		case "events":
 			if r.Method != http.MethodGet {
@@ -95,6 +151,29 @@ func NewHandler(cfg Config) http.Handler {
 				return
 			}
 			handleEvents(w, r, cfg)
+		case "copy-url":
+			if !requireUIActionPost(w, r) {
+				return
+			}
+			if cfg.Copier == nil {
+				writeActionError(w, http.StatusInternalServerError, "Clipboard is unavailable.")
+				return
+			}
+			pairMu.RLock()
+			curPhoneURL := phoneURL
+			pairMu.RUnlock()
+			if strings.TrimSpace(curPhoneURL) == "" {
+				writeActionError(w, http.StatusInternalServerError, "Pairing URL is unavailable.")
+				return
+			}
+			if err := cfg.Copier.CopyText(curPhoneURL); err != nil {
+				writeActionError(w, http.StatusInternalServerError, "Could not copy pairing URL.")
+				return
+			}
+			writeJSON(w, http.StatusOK, actionResponse{
+				OK:      true,
+				Message: "Copied pairing URL",
+			})
 		case "open-folder":
 			if !requireUIActionPost(w, r) {
 				return
@@ -110,6 +189,15 @@ func NewHandler(cfg Config) http.Handler {
 			writeJSON(w, http.StatusOK, actionResponse{
 				OK:      true,
 				Message: "Opened drop folder",
+			})
+		case "clear":
+			if !requireUIActionPost(w, r) {
+				return
+			}
+			cfg.Hub.Clear()
+			writeJSON(w, http.StatusOK, actionResponse{
+				OK:      true,
+				Message: "Cleared list",
 			})
 		default:
 			handleItemRoute(w, r, subpath, cfg)
@@ -146,16 +234,44 @@ func handleItemRoute(w http.ResponseWriter, r *http.Request, subpath string, cfg
 			methodNotAllowed(w, http.MethodGet+", "+http.MethodHead)
 			return
 		}
-		info, err := os.Stat(item.Path)
+		f, err := os.Open(item.Path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+
+		info, err := f.Stat()
 		if err != nil || info.IsDir() {
 			http.NotFound(w, r)
 			return
 		}
-		if item.ContentType != "" {
-			w.Header().Set("Content-Type", item.ContentType)
+
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		if item.Kind == storage.KindNote {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Disposition", "inline")
+		} else {
+			var head [512]byte
+			n, readErr := f.Read(head[:])
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				http.Error(w, "Could not read file", http.StatusInternalServerError)
+				return
+			}
+			if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+				http.Error(w, "Could not read file", http.StatusInternalServerError)
+				return
+			}
+			sniffed := http.DetectContentType(head[:n])
+			if isSafeInlineImageType(sniffed) {
+				w.Header().Set("Content-Type", sniffed)
+				w.Header().Set("Content-Disposition", "inline")
+			} else {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Content-Disposition", "attachment")
+			}
 		}
-		w.Header().Set("Content-Disposition", "inline")
-		http.ServeFile(w, r, item.Path)
+		http.ServeContent(w, r, item.Name, info.ModTime(), f)
 
 	case "copy":
 		if !requireUIActionPost(w, r) {
@@ -175,7 +291,8 @@ func handleItemRoute(w http.ResponseWriter, r *http.Request, subpath string, cfg
 			writeActionError(w, http.StatusInternalServerError, "Folder opener is unavailable.")
 			return
 		}
-		if err := cfg.Opener.RevealFile(item.Path, cfg.DropDir); err != nil {
+		fallbackDir := resolveRevealFallbackDir(item.Path, cfg.DropDir)
+		if err := cfg.Opener.RevealFile(item.Path, fallbackDir); err != nil {
 			writeActionError(w, http.StatusInternalServerError, "Could not open folder.")
 			return
 		}
@@ -184,30 +301,67 @@ func handleItemRoute(w http.ResponseWriter, r *http.Request, subpath string, cfg
 			Message: "Opened in Explorer",
 		})
 
+	case "dismiss":
+		if !requireUIActionPost(w, r) {
+			return
+		}
+		cfg.Hub.Remove(itemID)
+		writeJSON(w, http.StatusOK, actionResponse{
+			OK:      true,
+			Message: "Removed from list",
+		})
+
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func handleCopyItem(w http.ResponseWriter, item storage.SavedItem, copier clipboard.Copier) {
+func existingParentDir(filePath string) string {
+	trimmed := strings.TrimSpace(filePath)
+	if trimmed == "" {
+		return ""
+	}
+	dir := filepath.Dir(trimmed)
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+func resolveRevealFallbackDir(itemPath, rootDir string) string {
+	if dir := existingParentDir(itemPath); dir != "" {
+		return dir
+	}
+	return rootDir
+}
+
+// CopyItem copies a saved note or image item to the clipboard and returns a status message.
+func CopyItem(item storage.SavedItem, copier clipboard.Copier) (string, error) {
+	if copier == nil {
+		return "", errors.New("clipboard is unavailable")
+	}
+
 	if item.Kind == storage.KindNote {
 		text, err := readNoteText(item.Path)
 		if err != nil {
-			writeActionError(w, http.StatusInternalServerError, "Could not read note file.")
-			return
+			return "", fmt.Errorf("read note file: %w", err)
 		}
 		if err := copier.CopyText(text); err != nil {
-			writeActionError(w, http.StatusInternalServerError, "Could not copy note to clipboard.")
-			return
+			return "", fmt.Errorf("copy note to clipboard: %w", err)
 		}
-		writeJSON(w, http.StatusOK, actionResponse{
-			OK:      true,
-			Message: "Copied note to clipboard",
-		})
-		return
+		return "Copied note to clipboard", nil
 	}
 
 	if err := copier.CopyImageFile(item.Path); err != nil {
+		return "", err
+	}
+	return "Copied photo to clipboard", nil
+}
+
+func handleCopyItem(w http.ResponseWriter, item storage.SavedItem, copier clipboard.Copier) {
+	msg, err := CopyItem(item, copier)
+	if err != nil {
 		if errors.Is(err, clipboard.ErrUnsupportedImageFormat) {
 			writeActionError(w, http.StatusUnprocessableEntity, "Cannot copy this file as an image. Use Open Folder.")
 			return
@@ -216,13 +370,17 @@ func handleCopyItem(w http.ResponseWriter, item storage.SavedItem, copier clipbo
 			writeActionError(w, http.StatusNotFound, "File no longer exists in drop folder.")
 			return
 		}
+		if item.Kind == storage.KindNote {
+			writeActionError(w, http.StatusInternalServerError, "Could not copy note to clipboard.")
+			return
+		}
 		writeActionError(w, http.StatusInternalServerError, "Could not copy photo to clipboard.")
 		return
 	}
 
 	writeJSON(w, http.StatusOK, actionResponse{
 		OK:      true,
-		Message: "Copied photo to clipboard",
+		Message: msg,
 	})
 }
 
@@ -338,6 +496,16 @@ func setSecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+}
+
+func isSafeInlineImageType(ct string) bool {
+	switch ct {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp":
+		return true
+	default:
+		return false
+	}
 }
 
 func methodNotAllowed(w http.ResponseWriter, allowed string) {

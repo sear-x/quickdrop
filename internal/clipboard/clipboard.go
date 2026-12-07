@@ -18,7 +18,11 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-const maxDecodeBytes = 256 << 20
+const (
+	maxDecodeBytes    = 256 << 20
+	maxImageDimension = 16384
+	maxImagePixels    = 100_000_000
+)
 
 // ErrUnsupportedImageFormat is returned when a file cannot be decoded into a clipboard bitmap.
 var ErrUnsupportedImageFormat = errors.New("unsupported image format")
@@ -41,6 +45,17 @@ func DecodeAndOrientImage(r io.Reader) (image.Image, error) {
 	}
 	if int64(len(raw)) > maxDecodeBytes {
 		return nil, errors.New("image exceeds maximum decode size")
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		if errors.Is(err, image.ErrFormat) {
+			return nil, fmt.Errorf("%w: %v", ErrUnsupportedImageFormat, err)
+		}
+		return nil, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDimension || cfg.Height > maxImageDimension || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		return nil, fmt.Errorf("image dimensions (%dx%d) exceed maximum allowed size", cfg.Width, cfg.Height)
 	}
 
 	img, _, err := image.Decode(bytes.NewReader(raw))
@@ -66,6 +81,9 @@ func EncodeDIB24(img image.Image) ([]byte, error) {
 	h := b.Dy()
 	if w <= 0 || h <= 0 {
 		return nil, errors.New("image has empty bounds")
+	}
+	if w > maxImageDimension || h > maxImageDimension || int64(w)*int64(h) > maxImagePixels {
+		return nil, fmt.Errorf("image dimensions (%dx%d) exceed maximum allowed size", w, h)
 	}
 
 	stride := ((w*3 + 3) / 4) * 4

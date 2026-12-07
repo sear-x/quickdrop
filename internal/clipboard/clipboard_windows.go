@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -38,6 +40,8 @@ var (
 	procRtlMoveMemory = kernel32.NewProc("RtlMoveMemory")
 )
 
+var clipboardMu sync.Mutex
+
 type windowsCopier struct{}
 
 // NewSystemCopier returns the Windows clipboard Copier implementation.
@@ -55,6 +59,11 @@ func (c *windowsCopier) CopyText(text string) error {
 	if err != nil {
 		return err
 	}
+
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	if err := openClipboardWithRetry(); err != nil {
 		globalFree(hMem)
@@ -111,6 +120,11 @@ func (c *windowsCopier) CopyImageFile(path string) error {
 		globalFree(hPNG)
 		return err
 	}
+
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	if err := openClipboardWithRetry(); err != nil {
 		globalFree(hDIB)

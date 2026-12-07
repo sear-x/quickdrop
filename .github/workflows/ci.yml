@@ -36,8 +36,22 @@ jobs:
       - name: Test
         run: go test -v ./...
 
+      - name: Verify generated icon assets
+        shell: pwsh
+        run: |
+          go run ./tools/genicon
+          git diff --exit-code -- assets/icon/quickdrop.ico cmd/quickdrop/resource_windows_amd64.syso cmd/quickdrop/resource_windows_arm64.syso
+
       - name: Build
         run: go build ./cmd/quickdrop
+
+      - name: Cross-build Windows arm64
+        shell: pwsh
+        run: |
+          $env:GOOS = "windows"
+          $env:GOARCH = "arm64"
+          go build -o quickdrop-arm64.exe ./cmd/quickdrop
+          Remove-Item quickdrop-arm64.exe -ErrorAction SilentlyContinue
 
   linux-race:
     name: Linux Race Detector
@@ -50,6 +64,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
 
       - name: Test with race detector
         run: go test -v -race ./...

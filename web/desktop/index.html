@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>QuickDrop</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='%231a1a1f' stroke='%23666672' stroke-width='2.5'/%3E%3Cpath d='M32 11.5C32 11.5 17.5 28.5 17.5 38.5a14.5 14.5 0 0 0 29 0C46.5 28.5 32 11.5 32 11.5z' fill='%23f4f4f5'/%3E%3Cpath d='M32 29v14m-6-5.5L32 43.5l6-6' fill='none' stroke='%231a1a1f' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./assets/style.css">
 </head>
 <body>
   <main class="app-shell">
     <aside class="qr-pane" aria-label="Connection QR code">
       <header class="qr-header">
-        <h1 class="app-title">QuickDrop</h1>
         <span class="live-pill">
           <span class="live-dot" aria-hidden="true"></span>
           <span>Ready</span>
@@ -20,11 +20,29 @@
 
       <div class="qr-stage">
         <div id="qrBox" class="qr-card" aria-label="Session QR code"></div>
-        <p class="qr-caption">Scan with phone camera</p>
+        <div class="qr-captions">
+          <p class="qr-caption">Scan with phone camera</p>
+          <p class="qr-hint">Same Wi-Fi required</p>
+        </div>
       </div>
 
       <footer class="qr-footer">
-        <div id="lanAddr" class="lan-addr" title=""></div>
+        <button type="button" id="lanAddr" class="lan-addr-btn" title="Click to copy pairing URL">
+          <span id="lanAddrText" class="lan-addr-text"></span>
+          <span id="lanAddrIcon" class="lan-addr-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+          </span>
+        </button>
+        <button type="button" id="resetQrBtn" class="qr-reset-btn" title="Generate a new QR code and disconnect active phones">
+          <svg class="qr-reset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+          <span>Reset QR</span>
+        </button>
       </footer>
     </aside>
 
@@ -34,26 +52,33 @@
           <h2 id="receivedHeading" class="feed-title">Received</h2>
           <span id="itemCount" class="count-badge">0</span>
         </div>
-        <button type="button" id="openFolderBtn" class="header-btn">
-          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-          </svg>
-          <span>Open Folder</span>
-        </button>
+        <div class="feed-header-actions">
+          <button type="button" id="clearListBtn" class="header-text-btn" title="Clear list (keeps files on disk)" hidden>Clear</button>
+          <button type="button" id="openFolderBtn" class="header-btn" title="Open QuickDrop folder">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            </svg>
+            <span>Open Folder</span>
+          </button>
+        </div>
       </header>
 
-      <div class="feed-body">
-        <div id="emptyState" class="empty-state">
-          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12"></path>
-            <path d="M7 10l5 5 5-5"></path>
-            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
-          </svg>
-          <p class="empty-title">Waiting for drops</p>
-          <p class="empty-subtitle">Photos and notes sent from your phone appear here.</p>
-        </div>
+      <div class="feed-body-wrap">
+        <div id="feedBody" class="feed-body">
+          <div id="emptyState" class="empty-state">
+            <div class="empty-badge" aria-hidden="true">
+              <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3.2C12 3.2 6.2 10.1 6.2 14.3a5.8 5.8 0 0 0 11.6 0C17.8 10.1 12 3.2 12 3.2z"></path>
+                <path d="M12 11v5.2m-2.3-2.1L12 16.4l2.3-2.3"></path>
+              </svg>
+            </div>
+            <p class="empty-title">Waiting for drops</p>
+            <p class="empty-subtitle">Photos and notes sent from your phone appear here.</p>
+          </div>
 
-        <ul id="itemList" class="item-list" hidden></ul>
+          <ul id="itemList" class="item-list" hidden></ul>
+        </div>
+        <div id="feedFadeBottom" class="feed-fade-bottom" aria-hidden="true"></div>
       </div>
 
       <footer class="feed-footer">
@@ -62,6 +87,39 @@
       </footer>
     </section>
   </main>
+
+  <div id="previewModal" class="preview-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="previewTitle" hidden>
+    <header class="preview-bar">
+      <div class="preview-heading">
+        <h3 id="previewTitle" class="preview-title"></h3>
+        <span id="previewMeta" class="preview-meta"></span>
+      </div>
+      <div class="preview-actions">
+        <button type="button" id="previewCopyBtn" class="preview-action-btn"></button>
+        <button type="button" id="previewRevealBtn" class="preview-action-btn" title="Show in File Explorer">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <line x1="10" y1="14" x2="21" y2="3"></line>
+          </svg>
+          <span>Show in Explorer</span>
+        </button>
+        <button type="button" id="previewCloseBtn" class="preview-close-btn" aria-label="Close preview" title="Close (Esc)">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+    <div id="previewStage" class="preview-stage">
+      <img id="previewImg" class="preview-img" alt="" hidden>
+      <div id="previewNoteCard" class="preview-note-card" hidden>
+        <pre id="previewNoteText" class="preview-note-text"></pre>
+      </div>
+      <p id="previewError" class="preview-error" hidden></p>
+    </div>
+  </div>
 
   <script src="./assets/app.js" defer></script>
 </body>

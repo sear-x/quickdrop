@@ -57,6 +57,17 @@ func (h *Hub) Items() []storage.SavedItem {
 	return out
 }
 
+// Latest returns the most recently received item, if any.
+func (h *Hub) Latest() (storage.SavedItem, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	if len(h.items) == 0 {
+		return storage.SavedItem{}, false
+	}
+	return h.items[0], true
+}
+
 // Find looks up a received item by its session ID.
 func (h *Hub) Find(id string) (storage.SavedItem, bool) {
 	h.mu.RLock()
@@ -64,6 +75,35 @@ func (h *Hub) Find(id string) (storage.SavedItem, bool) {
 
 	item, ok := h.byID[id]
 	return item, ok
+}
+
+// Remove deletes an item from the in-memory UI list without touching files on disk.
+func (h *Hub) Remove(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if _, ok := h.byID[id]; !ok {
+		return false
+	}
+	delete(h.byID, id)
+
+	filtered := h.items[:0]
+	for _, it := range h.items {
+		if it.ID != id {
+			filtered = append(filtered, it)
+		}
+	}
+	h.items = filtered
+	return true
+}
+
+// Clear empties the in-memory UI list without touching files on disk.
+func (h *Hub) Clear() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.items = make([]storage.SavedItem, 0)
+	h.byID = make(map[string]storage.SavedItem)
 }
 
 // Subscribe registers a subscriber channel and returns its unsubscribe callback.

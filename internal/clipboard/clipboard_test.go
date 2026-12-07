@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
@@ -150,6 +151,33 @@ func TestNormalizeWindowsNewlines(t *testing.T) {
 	want := "a\r\nb\r\nc\r\n"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDecodeAndOrientImageRejectsOversizedDimensions(t *testing.T) {
+	var pngBuf bytes.Buffer
+	pngBuf.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	var ihdr [17]byte
+	copy(ihdr[0:4], "IHDR")
+	binary.BigEndian.PutUint32(ihdr[4:8], 20000)
+	binary.BigEndian.PutUint32(ihdr[8:12], 20000)
+	ihdr[12] = 8 // bit depth
+	ihdr[13] = 2 // color type RGB
+
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], 13)
+	pngBuf.Write(lenBuf[:])
+	pngBuf.Write(ihdr[:])
+	var crcBuf [4]byte
+	binary.BigEndian.PutUint32(crcBuf[:], crc32.ChecksumIEEE(ihdr[:]))
+	pngBuf.Write(crcBuf[:])
+
+	_, err := DecodeAndOrientImage(bytes.NewReader(pngBuf.Bytes()))
+	if err == nil {
+		t.Fatal("expected error for 20000x20000 image dimensions")
+	}
+	if errors.Is(err, ErrUnsupportedImageFormat) {
+		t.Fatalf("expected dimension limit error, got ErrUnsupportedImageFormat: %v", err)
 	}
 }
 
