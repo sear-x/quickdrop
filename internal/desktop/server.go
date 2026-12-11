@@ -263,7 +263,7 @@ func handleItemRoute(w http.ResponseWriter, r *http.Request, subpath string, cfg
 				return
 			}
 			sniffed := http.DetectContentType(head[:n])
-			if isSafeInlineImageType(sniffed) {
+			if isSafeInlineImageType(sniffed) || isSafeInlineMediaType(sniffed) {
 				w.Header().Set("Content-Type", sniffed)
 				w.Header().Set("Content-Disposition", "inline")
 			} else {
@@ -336,7 +336,7 @@ func resolveRevealFallbackDir(itemPath, rootDir string) string {
 	return rootDir
 }
 
-// CopyItem copies a saved note or image item to the clipboard and returns a status message.
+// CopyItem copies a saved note, image bitmap, or file reference to the clipboard and returns a status message.
 func CopyItem(item storage.SavedItem, copier clipboard.Copier) (string, error) {
 	if copier == nil {
 		return "", errors.New("clipboard is unavailable")
@@ -353,10 +353,17 @@ func CopyItem(item storage.SavedItem, copier clipboard.Copier) (string, error) {
 		return "Copied note to clipboard", nil
 	}
 
-	if err := copier.CopyImageFile(item.Path); err != nil {
-		return "", err
+	err := copier.CopyImageFile(item.Path)
+	if err == nil {
+		return "Copied photo to clipboard", nil
 	}
-	return "Copied photo to clipboard", nil
+	if errors.Is(err, clipboard.ErrUnsupportedImageFormat) {
+		if fileErr := copier.CopyFile(item.Path); fileErr != nil {
+			return "", fileErr
+		}
+		return "Copied file to clipboard", nil
+	}
+	return "", err
 }
 
 func handleCopyItem(w http.ResponseWriter, item storage.SavedItem, copier clipboard.Copier) {
@@ -374,7 +381,7 @@ func handleCopyItem(w http.ResponseWriter, item storage.SavedItem, copier clipbo
 			writeActionError(w, http.StatusInternalServerError, "Could not copy note to clipboard.")
 			return
 		}
-		writeActionError(w, http.StatusInternalServerError, "Could not copy photo to clipboard.")
+		writeActionError(w, http.StatusInternalServerError, "Could not copy file to clipboard.")
 		return
 	}
 
@@ -496,12 +503,21 @@ func setSecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 }
 
 func isSafeInlineImageType(ct string) bool {
 	switch ct {
 	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeInlineMediaType(ct string) bool {
+	switch ct {
+	case "video/mp4", "video/webm", "audio/mpeg", "audio/wave", "audio/wav", "audio/ogg", "application/ogg", "audio/mp4", "audio/webm":
 		return true
 	default:
 		return false

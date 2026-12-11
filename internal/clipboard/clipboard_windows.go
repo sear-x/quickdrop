@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 const (
 	cfUnicodeText = 13
 	cfDIB         = 8
+	cfHDrop       = 15
 	gmemMoveable  = 0x0002
 
 	clipboardOpenRetries = 8
@@ -150,6 +152,51 @@ func (c *windowsCopier) CopyImageFile(path string) error {
 		globalFree(hPNG)
 	}
 
+	return nil
+}
+
+func (c *windowsCopier) CopyFile(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return errors.New("cannot copy directory as a single file")
+	}
+
+	raw, err := EncodeDropFiles([]string{abs})
+	if err != nil {
+		return err
+	}
+	hMem, err := allocGlobal(raw)
+	if err != nil {
+		return err
+	}
+
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := openClipboardWithRetry(); err != nil {
+		globalFree(hMem)
+		return err
+	}
+	defer procCloseClipboard.Call()
+
+	if r, _, err := procEmptyClipboard.Call(); r == 0 {
+		globalFree(hMem)
+		return fmt.Errorf("EmptyClipboard: %w", err)
+	}
+
+	if r, _, err := procSetClipboardData.Call(cfHDrop, hMem); r == 0 {
+		globalFree(hMem)
+		return fmt.Errorf("SetClipboardData(CF_HDROP): %w", err)
+	}
 	return nil
 }
 

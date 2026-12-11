@@ -32,7 +32,7 @@
           <span id="connPillText">Connected</span>
         </span>
       </div>
-      <p class="subtitle">Send photos or a quick note to your PC</p>
+      <p class="subtitle">Send files, photos, or a quick note to your PC</p>
     </header>
 
     <div id="connectionBanner" class="connection-banner" role="alert" hidden>
@@ -40,26 +40,27 @@
     </div>
 
     <form id="dropForm" class="card-stack" novalidate>
-      <section class="section" aria-labelledby="photosHeading">
+      <section class="section" aria-labelledby="filesHeading">
         <div class="section-header">
-          <h2 id="photosHeading" class="section-title">Photos</h2>
+          <h2 id="filesHeading" class="section-title">Files</h2>
           <div class="section-actions">
             <span id="fileCount" class="muted-label">None selected</span>
             <button type="button" id="clearFilesBtn" class="clear-pill-btn" hidden>Clear all</button>
           </div>
         </div>
 
-        <input id="fileInput" class="sr-only" type="file" accept="image/*" multiple>
+        <input id="fileInput" class="sr-only" type="file" multiple>
 
         <label id="dropZone" class="drop-zone" for="fileInput">
           <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="14" rx="2"></rect>
-            <circle cx="8.5" cy="10.5" r="1.5"></circle>
-            <path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"></path>
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="12" y1="18" x2="12" y2="12"></line>
+            <line x1="9" y1="15" x2="15" y2="15"></line>
           </svg>
           <span class="drop-copy">
-            <span id="dropPrimary" class="drop-primary">Choose photos</span>
-            <span id="dropSecondary" class="drop-secondary">Select one or more originals</span>
+            <span id="dropPrimary" class="drop-primary">Choose files or photos</span>
+            <span id="dropSecondary" class="drop-secondary">Photos, videos, PDFs, documents, and more</span>
           </span>
         </label>
 
@@ -94,7 +95,7 @@
     </form>
   </main>
 
-  <div id="lightbox" class="lightbox" tabindex="-1" role="dialog" aria-modal="true" aria-label="Photo preview" hidden>
+  <div id="lightbox" class="lightbox" tabindex="-1" role="dialog" aria-modal="true" aria-label="File preview" hidden>
     <header class="lightbox-bar">
       <div class="lightbox-info">
         <span id="lightboxCounter" class="lightbox-counter" hidden></span>
@@ -121,15 +122,23 @@
     </header>
 
     <div id="lightboxStage" class="lightbox-stage">
-      <button type="button" id="lightboxPrevBtn" class="lightbox-nav-btn is-prev" aria-label="Previous photo" hidden>
+      <button type="button" id="lightboxPrevBtn" class="lightbox-nav-btn is-prev" aria-label="Previous file" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="15 18 9 12 15 6"></polyline>
         </svg>
       </button>
 
-      <img id="lightboxImg" class="lightbox-img" alt="">
+      <img id="lightboxImg" class="lightbox-img" alt="" hidden>
 
-      <button type="button" id="lightboxNextBtn" class="lightbox-nav-btn is-next" aria-label="Next photo" hidden>
+      <div id="lightboxFileCard" class="lightbox-file-card" hidden>
+        <div id="lightboxFileIcon" class="lightbox-file-icon" aria-hidden="true"></div>
+        <span id="lightboxFileExt" class="lightbox-file-ext" hidden></span>
+        <p id="lightboxFileName" class="lightbox-file-name"></p>
+        <p id="lightboxFileMeta" class="lightbox-file-meta"></p>
+        <p class="lightbox-file-hint">Ready to send to your PC</p>
+      </div>
+
+      <button type="button" id="lightboxNextBtn" class="lightbox-nav-btn is-next" aria-label="Next file" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="9 18 15 12 9 6"></polyline>
         </svg>

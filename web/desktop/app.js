@@ -23,6 +23,17 @@
   const previewRevealBtn = document.getElementById("previewRevealBtn");
   const previewCloseBtn = document.getElementById("previewCloseBtn");
   const previewImg = document.getElementById("previewImg");
+  const previewVideo = document.getElementById("previewVideo");
+  const previewAudioCard = document.getElementById("previewAudioCard");
+  const previewAudioIcon = document.getElementById("previewAudioIcon");
+  const previewAudioName = document.getElementById("previewAudioName");
+  const previewAudioMeta = document.getElementById("previewAudioMeta");
+  const previewAudio = document.getElementById("previewAudio");
+  const previewFileCard = document.getElementById("previewFileCard");
+  const previewFileIcon = document.getElementById("previewFileIcon");
+  const previewFileExt = document.getElementById("previewFileExt");
+  const previewFileName = document.getElementById("previewFileName");
+  const previewFileMeta = document.getElementById("previewFileMeta");
   const previewNoteCard = document.getElementById("previewNoteCard");
   const previewNoteText = document.getElementById("previewNoteText");
   const previewError = document.getElementById("previewError");
@@ -53,6 +64,114 @@
     '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>';
   const SVG_IMAGE =
     '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10.5" r="1.5"></circle><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"></path></svg>';
+  const SVG_VIDEO =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"></rect><polygon points="22 7 17 10.5 17 13.5 22 17 22 7"></polygon></svg>';
+  const SVG_AUDIO =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+  const SVG_PDF =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>';
+  const SVG_ARCHIVE =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5" rx="1"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>';
+  const SVG_CODE =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>';
+  const SVG_FILE =
+    '<svg class="item-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+
+  const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
+  const INLINE_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/bmp"]);
+  const INLINE_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp"]);
+  const ALL_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff", "avif"]);
+  const INLINE_VIDEO_TYPES = new Set(["video/mp4", "video/webm"]);
+  const INLINE_VIDEO_EXTS = new Set(["mp4", "webm", "m4v"]);
+  const ALL_VIDEO_EXTS = new Set(["mp4", "mov", "webm", "m4v", "mkv", "avi", "3gp"]);
+  const INLINE_AUDIO_TYPES = new Set(["audio/mpeg", "audio/wav", "audio/wave", "audio/ogg", "application/ogg", "audio/mp4", "audio/webm"]);
+  const INLINE_AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a"]);
+  const ALL_AUDIO_EXTS = new Set(["mp3", "m4a", "wav", "ogg", "aac", "flac", "opus", "weba"]);
+  const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz"]);
+  const DOC_EXTS = new Set(["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf"]);
+  const TEXT_PREVIEW_EXTS = new Set([
+    "txt", "md", "json", "csv", "log", "yaml", "yml", "toml", "ini", "xml",
+    "js", "ts", "jsx", "tsx", "go", "py", "css", "html", "sql", "sh", "ps1", "c", "cpp", "h", "rs", "java"
+  ]);
+
+  function getFileExt(name) {
+    if (!name) return "";
+    const idx = name.lastIndexOf(".");
+    if (idx <= 0 || idx === name.length - 1) return "";
+    return name.slice(idx + 1).toLowerCase();
+  }
+
+  function categoryIconSVG(category) {
+    switch (category) {
+      case "note":
+        return SVG_NOTE;
+      case "image":
+        return SVG_IMAGE;
+      case "video":
+        return SVG_VIDEO;
+      case "audio":
+        return SVG_AUDIO;
+      case "pdf":
+        return SVG_PDF;
+      case "archive":
+        return SVG_ARCHIVE;
+      case "text":
+        return SVG_CODE;
+      default:
+        return SVG_FILE;
+    }
+  }
+
+  function classifyItem(item) {
+    if (!item || item.kind === "note") {
+      return { category: "note", ext: "txt", inlineImage: false, inlineVideo: false, inlineAudio: false, inlineText: false };
+    }
+    const ext = getFileExt(item.name);
+    const ct = ((item.contentType || "").split(";")[0] || "").trim().toLowerCase();
+
+    const inlineImage = INLINE_IMAGE_TYPES.has(ct) || INLINE_IMAGE_EXTS.has(ext);
+    const isImage = inlineImage || ct.startsWith("image/") || ALL_IMAGE_EXTS.has(ext);
+    const inlineVideo = INLINE_VIDEO_TYPES.has(ct) || INLINE_VIDEO_EXTS.has(ext);
+    const isVideo = inlineVideo || ct.startsWith("video/") || ALL_VIDEO_EXTS.has(ext);
+    const inlineAudio = INLINE_AUDIO_TYPES.has(ct) || INLINE_AUDIO_EXTS.has(ext);
+    const isAudio = inlineAudio || ct.startsWith("audio/") || ALL_AUDIO_EXTS.has(ext);
+    const isPDF = ct === "application/pdf" || ext === "pdf";
+    const isArchive = ARCHIVE_EXTS.has(ext) || ct.includes("zip") || ct.includes("compressed");
+    const isDoc = DOC_EXTS.has(ext) || ct.includes("wordprocessingml") || ct.includes("spreadsheetml") || ct.includes("presentationml");
+    const isText = TEXT_PREVIEW_EXTS.has(ext) || ct.startsWith("text/") || ct === "application/json";
+    const inlineText = TEXT_PREVIEW_EXTS.has(ext) && (item.size || 0) <= MAX_TEXT_PREVIEW_BYTES;
+
+    let category = "file";
+    if (isImage) category = "image";
+    else if (isVideo) category = "video";
+    else if (isAudio) category = "audio";
+    else if (isPDF) category = "pdf";
+    else if (isArchive) category = "archive";
+    else if (isDoc) category = "doc";
+    else if (isText) category = "text";
+
+    return {
+      category: category,
+      ext: ext,
+      inlineImage: inlineImage,
+      inlineVideo: inlineVideo,
+      inlineAudio: inlineAudio,
+      inlineText: inlineText
+    };
+  }
+
+  function buildThumbBadge(info) {
+    const wrap = document.createElement("div");
+    wrap.className = "item-file-badge";
+    wrap.innerHTML = categoryIconSVG(info.category);
+    if (info.ext) {
+      const extLabel = document.createElement("span");
+      extLabel.className = "item-file-ext";
+      extLabel.textContent = info.ext.slice(0, 5).toUpperCase();
+      wrap.appendChild(extLabel);
+    }
+    return wrap;
+  }
 
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
@@ -134,8 +253,16 @@
     if (item.kind === "note") {
       return timeLabel ? "Text note · " + timeLabel : "Text note";
     }
-    const sizeLabel = formatBytes(item.size || 0);
-    return timeLabel ? sizeLabel + " · " + timeLabel : sizeLabel;
+    const info = classifyItem(item);
+    const parts = [];
+    if (info.ext && info.category !== "image") {
+      parts.push(info.ext.toUpperCase());
+    }
+    parts.push(formatBytes(item.size || 0));
+    if (timeLabel) {
+      parts.push(timeLabel);
+    }
+    return parts.join(" · ");
   }
 
   async function copyItemWithFeedback(item, btn, timerSetter, timerGetter) {
@@ -145,7 +272,13 @@
       const prevTimer = timerGetter();
       if (prevTimer) clearTimeout(prevTimer);
       btn.classList.add("is-copied");
-      const copiedLabel = item.kind === "note" ? "Copied text" : "Copied image";
+      const msgLower = (res.message || "").toLowerCase();
+      const copiedLabel =
+        item.kind === "note"
+          ? "Copied text"
+          : msgLower.includes("file")
+            ? "Copied file"
+            : "Copied image";
       btn.innerHTML = SVG_CHECK + "<span>" + copiedLabel + "</span>";
       setStatus("success", res.message || copiedLabel);
       timerSetter(
@@ -162,6 +295,58 @@
     }
   }
 
+  function resetPreviewMedia() {
+    previewImg.hidden = true;
+    previewImg.onerror = null;
+    previewImg.removeAttribute("src");
+    previewImg.alt = "";
+
+    previewVideo.hidden = true;
+    previewVideo.onerror = null;
+    try {
+      previewVideo.pause();
+    } catch (_) {
+      // Ignore pause errors.
+    }
+    previewVideo.removeAttribute("src");
+    previewVideo.load();
+
+    previewAudioCard.hidden = true;
+    previewAudio.onerror = null;
+    try {
+      previewAudio.pause();
+    } catch (_) {
+      // Ignore pause errors.
+    }
+    previewAudio.removeAttribute("src");
+    previewAudio.load();
+
+    previewFileCard.hidden = true;
+    previewFileName.textContent = "";
+    previewFileMeta.textContent = "";
+    previewFileExt.hidden = true;
+    previewFileExt.textContent = "";
+
+    previewNoteCard.hidden = true;
+    previewNoteText.classList.remove("is-code");
+    previewNoteText.textContent = "";
+
+    previewError.hidden = true;
+    previewError.textContent = "";
+  }
+
+  function showPreviewFileCard(item, info) {
+    resetPreviewMedia();
+    previewFileIcon.innerHTML = categoryIconSVG(info.category);
+    if (info.ext) {
+      previewFileExt.textContent = info.ext.slice(0, 8).toUpperCase();
+      previewFileExt.hidden = false;
+    }
+    previewFileName.textContent = item.name || "Received file";
+    previewFileMeta.textContent = formatItemSubtitle(item);
+    previewFileCard.hidden = false;
+  }
+
   function closePreview() {
     if (previewModal.hidden) return;
     previewFetchSeq += 1;
@@ -171,14 +356,7 @@
       previewCopiedTimer = null;
     }
     previewModal.hidden = true;
-    previewImg.hidden = true;
-    previewImg.onerror = null;
-    previewImg.removeAttribute("src");
-    previewImg.alt = "";
-    previewNoteCard.hidden = true;
-    previewNoteText.textContent = "";
-    previewError.hidden = true;
-    previewError.textContent = "";
+    resetPreviewMedia();
 
     if (lastFocusedBeforePreview && lastFocusedBeforePreview.isConnected) {
       lastFocusedBeforePreview.focus({ preventScroll: true });
@@ -190,6 +368,7 @@
     const item = itemsByID.get(id);
     if (!item) return;
 
+    const info = classifyItem(item);
     lastFocusedBeforePreview = document.activeElement;
     activePreviewID = id;
     if (previewCopiedTimer) {
@@ -198,17 +377,16 @@
     }
     previewCopyBtn.classList.remove("is-copied");
     previewCopyBtn.innerHTML = SVG_COPY + "<span>Copy</span>";
-    previewCopyBtn.title = item.kind === "note" ? "Copy note text" : "Copy image to clipboard";
+    previewCopyBtn.title =
+      item.kind === "note"
+        ? "Copy note text"
+        : info.inlineImage
+          ? "Copy image to clipboard"
+          : "Copy file to clipboard";
 
-    previewImg.hidden = true;
-    previewImg.onerror = null;
-    previewImg.removeAttribute("src");
-    previewNoteCard.hidden = true;
-    previewNoteText.textContent = "";
-    previewError.hidden = true;
-    previewError.textContent = "";
+    resetPreviewMedia();
 
-    previewTitle.textContent = item.kind === "note" ? "Text note" : item.name || "Photo";
+    previewTitle.textContent = item.kind === "note" ? "Text note" : item.name || "File";
     previewMeta.textContent =
       item.kind === "note"
         ? formatTime(item.savedAt)
@@ -243,15 +421,62 @@
       return;
     }
 
-    previewImg.alt = item.name || "Received photo";
-    previewImg.onerror = function () {
-      if (activePreviewID !== item.id) return;
-      previewImg.hidden = true;
-      previewError.textContent = "Image file is no longer available on disk.";
-      previewError.hidden = false;
-    };
-    previewImg.src = fileURL;
-    previewImg.hidden = false;
+    if (info.inlineImage) {
+      previewImg.alt = item.name || "Received photo";
+      previewImg.onerror = function () {
+        if (activePreviewID !== item.id) return;
+        showPreviewFileCard(item, info);
+      };
+      previewImg.src = fileURL;
+      previewImg.hidden = false;
+      return;
+    }
+
+    if (info.inlineVideo) {
+      previewVideo.onerror = function () {
+        if (activePreviewID !== item.id) return;
+        showPreviewFileCard(item, info);
+      };
+      previewVideo.src = fileURL;
+      previewVideo.hidden = false;
+      return;
+    }
+
+    if (info.inlineAudio) {
+      previewAudioIcon.innerHTML = SVG_AUDIO;
+      previewAudioName.textContent = item.name || "Audio file";
+      previewAudioMeta.textContent = formatItemSubtitle(item);
+      previewAudio.onerror = function () {
+        if (activePreviewID !== item.id) return;
+        showPreviewFileCard(item, info);
+      };
+      previewAudio.src = fileURL;
+      previewAudioCard.hidden = false;
+      return;
+    }
+
+    if (info.inlineText) {
+      const seq = ++previewFetchSeq;
+      try {
+        const res = await fetch(fileURL, { cache: "no-store" });
+        if (seq !== previewFetchSeq || activePreviewID !== item.id) return;
+        if (!res.ok) {
+          throw new Error("File is no longer available on disk.");
+        }
+        const rawText = await res.text();
+        if (seq !== previewFetchSeq || activePreviewID !== item.id) return;
+        previewNoteText.classList.add("is-code");
+        previewNoteText.textContent = rawText;
+        previewNoteCard.hidden = false;
+        previewNoteCard.scrollTop = 0;
+      } catch (_) {
+        if (seq !== previewFetchSeq || activePreviewID !== item.id) return;
+        showPreviewFileCard(item, info);
+      }
+      return;
+    }
+
+    showPreviewFileCard(item, info);
   }
 
   function buildItemNode(item) {
@@ -270,19 +495,23 @@
       openPreview(item.id);
     });
 
+    const itemInfo = classifyItem(item);
     const thumbWrap = document.createElement("div");
     thumbWrap.className = "item-thumb-wrap";
     if (item.kind === "note") {
       thumbWrap.innerHTML = SVG_NOTE;
-    } else {
+    } else if (itemInfo.inlineImage) {
       const img = document.createElement("img");
       img.className = "item-thumb";
       img.src = "./items/" + encodeURIComponent(item.id) + "/file";
-      img.alt = item.name || "Received file";
+      img.alt = item.name || "Received image";
       img.addEventListener("error", function () {
-        thumbWrap.innerHTML = SVG_IMAGE;
+        thumbWrap.innerHTML = "";
+        thumbWrap.appendChild(buildThumbBadge(itemInfo));
       });
       thumbWrap.appendChild(img);
+    } else {
+      thumbWrap.appendChild(buildThumbBadge(itemInfo));
     }
 
     const info = document.createElement("div");
@@ -315,7 +544,12 @@
     copyBtn.type = "button";
     copyBtn.className = "action-btn";
     copyBtn.innerHTML = SVG_COPY + "<span>Copy</span>";
-    copyBtn.title = item.kind === "note" ? "Copy note text" : "Copy image to clipboard";
+    copyBtn.title =
+      item.kind === "note"
+        ? "Copy note text"
+        : itemInfo.inlineImage
+          ? "Copy image to clipboard"
+          : "Copy file to clipboard";
 
     let copiedTimer = null;
     copyBtn.addEventListener("click", function () {

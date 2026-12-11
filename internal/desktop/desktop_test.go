@@ -28,7 +28,9 @@ type mockCopier struct {
 	mu          sync.Mutex
 	copiedTexts []string
 	copiedPaths []string
+	copiedFiles []string
 	imageErr    error
+	fileErr     error
 	textErr     error
 }
 
@@ -49,6 +51,16 @@ func (m *mockCopier) CopyImageFile(path string) error {
 		return m.imageErr
 	}
 	m.copiedPaths = append(m.copiedPaths, path)
+	return nil
+}
+
+func (m *mockCopier) CopyFile(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fileErr != nil {
+		return m.fileErr
+	}
+	m.copiedFiles = append(m.copiedFiles, path)
 	return nil
 }
 
@@ -201,15 +213,41 @@ func TestStateAndCopyAndOpenFolderActions(t *testing.T) {
 		t.Fatalf("copied paths = %+v, want [%s]", copier.copiedPaths, photoItem.Path)
 	}
 
-	// Unsupported image format returns 422 with clear error message.
+	// Unsupported image or non-image format falls back to CopyFile (CF_HDROP) -> 200.
 	copier.mu.Lock()
 	copier.imageErr = errors.Join(clipboard.ErrUnsupportedImageFormat, errors.New("heic"))
 	copier.mu.Unlock()
-	recUnsupported := httptest.NewRecorder()
-	h.ServeHTTP(recUnsupported, reqCopyPhoto)
-	if recUnsupported.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("unsupported image copy returned %d, want 422", recUnsupported.Code)
+	recFallback := httptest.NewRecorder()
+	h.ServeHTTP(recFallback, reqCopyPhoto)
+	if recFallback.Code != http.StatusOK {
+		t.Fatalf("file copy fallback returned %d: %s", recFallback.Code, recFallback.Body.String())
 	}
+	if len(copier.copiedFiles) != 1 || copier.copiedFiles[0] != photoItem.Path {
+		t.Fatalf("copiedFiles = %+v, want [%s]", copier.copiedFiles, photoItem.Path)
+	}
+
+	// CopyFile missing file returns 404; generic error returns 500.
+	copier.mu.Lock()
+	copier.fileErr = os.ErrNotExist
+	copier.mu.Unlock()
+	recCopyMissing := httptest.NewRecorder()
+	h.ServeHTTP(recCopyMissing, reqCopyPhoto)
+	if recCopyMissing.Code != http.StatusNotFound {
+		t.Fatalf("missing file copy returned %d, want 404", recCopyMissing.Code)
+	}
+
+	copier.mu.Lock()
+	copier.fileErr = errors.New("clipboard busy")
+	copier.mu.Unlock()
+	recCopyErr := httptest.NewRecorder()
+	h.ServeHTTP(recCopyErr, reqCopyPhoto)
+	if recCopyErr.Code != http.StatusInternalServerError {
+		t.Fatalf("failing file copy returned %d, want 500", recCopyErr.Code)
+	}
+	copier.mu.Lock()
+	copier.imageErr = nil
+	copier.fileErr = nil
+	copier.mu.Unlock()
 
 	// Reveal item in Explorer & Open Folder.
 	reqReveal := httptest.NewRequest(http.MethodPost, "/ui/"+testUIToken+"/items/"+photoItem.ID+"/open-folder", nil)
@@ -447,8 +485,17 @@ func TestCopyItemHelper(t *testing.T) {
 	}
 
 	copier.imageErr = clipboard.ErrUnsupportedImageFormat
-	if _, err := desktop.CopyItem(photoItem, copier); !errors.Is(err, clipboard.ErrUnsupportedImageFormat) {
-		t.Fatalf("expected ErrUnsupportedImageFormat, got %v", err)
+	msg, err = desktop.CopyItem(photoItem, copier)
+	if err != nil || msg != "Copied file to clipboard" {
+		t.Fatalf("CopyItem non-image fallback = (%q, %v)", msg, err)
+	}
+	if len(copier.copiedFiles) != 1 || copier.copiedFiles[0] != photoItem.Path {
+		t.Fatalf("copiedFiles = %+v, want [%s]", copier.copiedFiles, photoItem.Path)
+	}
+
+	copier.fileErr = errors.New("clipboard busy")
+	if _, err := desktop.CopyItem(photoItem, copier); err == nil {
+		t.Fatalf("expected CopyFile error, got nil")
 	}
 }
 
@@ -861,9 +908,9 @@ func TestEmbeddedDesktopAssetsContainPolishControls(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/ui/" + testUIToken + "/", []string{"previewModal", "clearListBtn", "Same Wi-Fi required", "feedFadeBottom"}},
-		{"/ui/" + testUIToken + "/assets/style.css", []string{".preview-modal", ".feed-fade-bottom", ".remove-row-btn"}},
-		{"/ui/" + testUIToken + "/assets/app.js", []string{"Text note", "openPreview", "/dismiss", "/clear"}},
+		{"/ui/" + testUIToken + "/", []string{"previewModal", "previewVideo", "previewAudio", "previewFileCard", "clearListBtn", "Same Wi-Fi required", "feedFadeBottom"}},
+		{"/ui/" + testUIToken + "/assets/style.css", []string{".preview-modal", ".preview-file-card", ".feed-fade-bottom", ".remove-row-btn"}},
+		{"/ui/" + testUIToken + "/assets/app.js", []string{"Text note", "openPreview", "classifyItem", "/dismiss", "/clear"}},
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
@@ -898,12 +945,16 @@ func TestDesktopCSPAndSafeFileServing(t *testing.T) {
 		t.Fatalf("UI root CSP = %q, want default-src 'self'", csp)
 	}
 
-	// 2. HTML/SVG upload cannot be served inline with active content-type.
+	// 2. HTML/SVG/PDF uploads cannot be served inline with active content-type.
 	htmlItem, err := store.SaveFile("payload.html", "text/html", strings.NewReader("<html><script>alert(1)</script></html>"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	svgItem, err := store.SaveFile("vector.svg", "image/svg+xml", strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfItem, err := store.SaveFile("doc.pdf", "application/pdf", strings.NewReader("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,12 +970,20 @@ func TestDesktopCSPAndSafeFileServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Real RIFF WAVE header so http.DetectContentType sniffs audio/wave.
+	wavBytes := []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x00\x00\x00\x00")
+	wavItem, err := store.SaveFile("tone.wav", "audio/wav", strings.NewReader(string(wavBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	hub.Add(htmlItem)
 	hub.Add(svgItem)
+	hub.Add(pdfItem)
 	hub.Add(pngItem)
+	hub.Add(wavItem)
 
-	for _, id := range []string{htmlItem.ID, svgItem.ID} {
+	for _, id := range []string{htmlItem.ID, svgItem.ID, pdfItem.ID} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+id+"/file", nil))
 		if rec.Code != http.StatusOK {
@@ -954,5 +1013,20 @@ func TestDesktopCSPAndSafeFileServing(t *testing.T) {
 	}
 	if csp := recPNG.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; sandbox" {
 		t.Errorf("GET real PNG CSP = %q, want default-src 'none'; sandbox", csp)
+	}
+
+	recWAV := httptest.NewRecorder()
+	h.ServeHTTP(recWAV, httptest.NewRequest(http.MethodGet, "/ui/"+testUIToken+"/items/"+wavItem.ID+"/file", nil))
+	if recWAV.Code != http.StatusOK {
+		t.Fatalf("GET real WAV returned %d", recWAV.Code)
+	}
+	if ct := recWAV.Header().Get("Content-Type"); ct != "audio/wave" {
+		t.Errorf("GET real WAV Content-Type = %q, want audio/wave", ct)
+	}
+	if cd := recWAV.Header().Get("Content-Disposition"); cd != "inline" {
+		t.Errorf("GET real WAV Content-Disposition = %q, want inline", cd)
+	}
+	if csp := recWAV.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; sandbox" {
+		t.Errorf("GET real WAV CSP = %q, want default-src 'none'; sandbox", csp)
 	}
 }

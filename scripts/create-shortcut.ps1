@@ -30,7 +30,7 @@ function New-QuickDropShortcut {
     $sc.TargetPath = $target
     $sc.WorkingDirectory = $workingDir
     $sc.IconLocation = "$target,0"
-    $sc.Description = "QuickDrop - Local Wi-Fi photo and note receiver"
+    $sc.Description = "QuickDrop - Local Wi-Fi file, photo, and note receiver"
     $sc.Save()
     Write-Output "Created shortcut: $lnkPath"
 }

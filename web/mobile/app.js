@@ -21,6 +21,11 @@
   const lightbox = document.getElementById("lightbox");
   const lightboxStage = document.getElementById("lightboxStage");
   const lightboxImg = document.getElementById("lightboxImg");
+  const lightboxFileCard = document.getElementById("lightboxFileCard");
+  const lightboxFileIcon = document.getElementById("lightboxFileIcon");
+  const lightboxFileExt = document.getElementById("lightboxFileExt");
+  const lightboxFileName = document.getElementById("lightboxFileName");
+  const lightboxFileMeta = document.getElementById("lightboxFileMeta");
   const lightboxCounter = document.getElementById("lightboxCounter");
   const lightboxMeta = document.getElementById("lightboxMeta");
   const lightboxPrevBtn = document.getElementById("lightboxPrevBtn");
@@ -33,7 +38,37 @@
   const SVG_SUCCESS_CHECK =
     '<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
-  /** @type {{ key: string, file: File, url: string }[]} */
+  const CATEGORY_ICONS = {
+    image:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10.5" r="1.5"></circle><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"></path></svg>',
+    video:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"></rect><polygon points="22 7 17 10.5 17 13.5 22 17 22 7"></polygon></svg>',
+    audio:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>',
+    pdf:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>',
+    archive:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5" rx="1"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>',
+    doc:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>',
+    text:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
+    file:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>'
+  };
+
+  const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff", "avif"]);
+  const PREVIEW_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif"]);
+  const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "m4v", "mkv", "avi", "3gp"]);
+  const AUDIO_EXTS = new Set(["mp3", "m4a", "wav", "ogg", "aac", "flac", "opus", "weba"]);
+  const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz"]);
+  const DOC_EXTS = new Set(["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "pages", "numbers", "key"]);
+  const TEXT_EXTS = new Set([
+    "txt", "md", "json", "csv", "log", "yaml", "yml", "toml", "ini", "xml",
+    "js", "ts", "jsx", "tsx", "go", "py", "css", "html", "sql", "sh", "ps1", "c", "cpp", "h", "rs", "java"
+  ]);
+
+  /** @type {{ key: string, file: File, url: string, isImage: boolean, canPreviewImage: boolean }[]} */
   let selectedEntries = [];
   let isUploading = false;
   let lightboxIndex = -1;
@@ -49,6 +84,84 @@
 
   function fileKey(file) {
     return [file.name, file.size, file.lastModified].join("|");
+  }
+
+  function getFileExt(name) {
+    if (!name) return "";
+    const idx = name.lastIndexOf(".");
+    if (idx <= 0 || idx === name.length - 1) return "";
+    return name.slice(idx + 1).toLowerCase();
+  }
+
+  function isPreviewableImageFile(file) {
+    const type = ((file && file.type) || "").toLowerCase();
+    if (
+      type === "image/jpeg" ||
+      type === "image/jpg" ||
+      type === "image/png" ||
+      type === "image/gif" ||
+      type === "image/webp" ||
+      type === "image/bmp" ||
+      type === "image/avif"
+    ) {
+      return true;
+    }
+    return PREVIEW_IMAGE_EXTS.has(getFileExt(file && file.name));
+  }
+
+  function isImageLike(name, contentType) {
+    const type = (contentType || "").toLowerCase();
+    if (type.startsWith("image/")) return true;
+    return IMAGE_EXTS.has(getFileExt(name));
+  }
+
+  function getFileCategory(name, contentType) {
+    const ext = getFileExt(name);
+    const type = (contentType || "").toLowerCase();
+    if (type.startsWith("image/") || IMAGE_EXTS.has(ext)) return "image";
+    if (type.startsWith("video/") || VIDEO_EXTS.has(ext)) return "video";
+    if (type.startsWith("audio/") || type === "application/ogg" || AUDIO_EXTS.has(ext)) return "audio";
+    if (type === "application/pdf" || ext === "pdf") return "pdf";
+    if (ARCHIVE_EXTS.has(ext) || type.includes("zip") || type.includes("compressed") || type.includes("tar")) return "archive";
+    if (DOC_EXTS.has(ext) || type.includes("wordprocessingml") || type.includes("spreadsheetml") || type.includes("presentationml")) return "doc";
+    if (type.startsWith("text/") || type === "application/json" || TEXT_EXTS.has(ext)) return "text";
+    return "file";
+  }
+
+  function areAllEntriesImages(entries) {
+    return entries.length > 0 && entries.every((entry) => entry.isImage);
+  }
+
+  function formatTileExtLabel(name, contentType) {
+    const ext = getFileExt(name);
+    if (ext) {
+      return ext.slice(0, 6).toUpperCase();
+    }
+    const cat = getFileCategory(name, contentType);
+    return cat === "file" ? "FILE" : cat.toUpperCase();
+  }
+
+  function buildFileTile(file) {
+    const cat = getFileCategory(file.name, file.type);
+    const tile = document.createElement("div");
+    tile.className = "file-tile";
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "file-tile-icon";
+    iconWrap.innerHTML = CATEGORY_ICONS[cat] || CATEGORY_ICONS.file;
+
+    const extBadge = document.createElement("span");
+    extBadge.className = "file-tile-ext";
+    extBadge.textContent = formatTileExtLabel(file.name, file.type);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "file-tile-name";
+    nameEl.textContent = file.name || "File";
+
+    tile.appendChild(iconWrap);
+    tile.appendChild(extBadge);
+    tile.appendChild(nameEl);
+    return tile;
   }
 
   function formatBytes(bytes) {
@@ -73,10 +186,14 @@
       const key = fileKey(file);
       if (existingKeys.has(key)) continue;
       existingKeys.add(key);
+      const isImage = isImageLike(file.name, file.type);
+      const canPreviewImage = isPreviewableImageFile(file);
       selectedEntries.push({
         key: key,
         file: file,
-        url: URL.createObjectURL(file)
+        url: canPreviewImage ? URL.createObjectURL(file) : "",
+        isImage: isImage,
+        canPreviewImage: canPreviewImage
       });
     }
 
@@ -136,10 +253,13 @@
     for (const entry of selectedEntries) {
       totalBytes += entry.file.size || 0;
     }
+    const allImages = areAllEntriesImages(selectedEntries);
+    const nounSingular = allImages ? "photo" : "file";
+    const nounPlural = allImages ? "photos" : "files";
     const countLabel =
       selectedEntries.length === 1
-        ? "1 photo"
-        : selectedEntries.length + " photos";
+        ? "1 " + nounSingular
+        : selectedEntries.length + " " + nounPlural;
     fileCount.textContent = countLabel + " · " + formatSummaryBytes(totalBytes);
 
     selectedEntries.forEach((entry, idx) => {
@@ -149,22 +269,29 @@
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "preview-open-btn";
-      openBtn.setAttribute("aria-label", "Preview " + (entry.file.name || "photo"));
+      openBtn.setAttribute("aria-label", "Preview " + (entry.file.name || "file"));
       openBtn.addEventListener("click", function () {
         openLightbox(idx);
       });
 
-      const img = document.createElement("img");
-      img.className = "preview-thumb";
-      img.src = entry.url;
-      img.alt = entry.file.name || "Selected photo";
-
-      openBtn.appendChild(img);
+      if (entry.canPreviewImage && entry.url) {
+        const img = document.createElement("img");
+        img.className = "preview-thumb";
+        img.src = entry.url;
+        img.alt = entry.file.name || "Selected photo";
+        img.addEventListener("error", function () {
+          openBtn.innerHTML = "";
+          openBtn.appendChild(buildFileTile(entry.file));
+        });
+        openBtn.appendChild(img);
+      } else {
+        openBtn.appendChild(buildFileTile(entry.file));
+      }
 
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "remove-btn";
-      removeBtn.setAttribute("aria-label", "Remove " + (entry.file.name || "photo"));
+      removeBtn.setAttribute("aria-label", "Remove " + (entry.file.name || "file"));
       removeBtn.disabled = isUploading;
       removeBtn.innerHTML =
         '<span class="remove-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>';
@@ -183,7 +310,7 @@
     const addTile = document.createElement("label");
     addTile.className = "add-tile" + (isUploading ? " is-disabled" : "");
     addTile.setAttribute("for", "fileInput");
-    addTile.setAttribute("aria-label", "Add more photos");
+    addTile.setAttribute("aria-label", "Add more files");
     addTile.innerHTML =
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>Add</span>';
 
@@ -200,11 +327,41 @@
     lightbox.focus({ preventScroll: true });
   }
 
+  function showLightboxFileCard(file) {
+    lightboxImg.hidden = true;
+    lightboxImg.onerror = null;
+    lightboxImg.removeAttribute("src");
+    lightboxImg.alt = "";
+
+    const cat = getFileCategory(file.name, file.type);
+    const ext = getFileExt(file.name);
+    lightboxFileIcon.innerHTML = CATEGORY_ICONS[cat] || CATEGORY_ICONS.file;
+    if (ext) {
+      lightboxFileExt.textContent = ext.slice(0, 8).toUpperCase();
+      lightboxFileExt.hidden = false;
+    } else {
+      lightboxFileExt.textContent = "";
+      lightboxFileExt.hidden = true;
+    }
+    lightboxFileName.textContent = file.name || "Selected file";
+    const metaParts = [formatBytes(file.size || 0)];
+    if (file.type) {
+      metaParts.push(file.type);
+    }
+    lightboxFileMeta.textContent = metaParts.join(" · ");
+    lightboxFileCard.hidden = false;
+  }
+
   function closeLightbox() {
     if (lightbox.hidden) return;
     lightbox.hidden = true;
+    lightboxImg.hidden = true;
+    lightboxImg.onerror = null;
     lightboxImg.removeAttribute("src");
     lightboxImg.alt = "";
+    lightboxFileCard.hidden = true;
+    lightboxFileName.textContent = "";
+    lightboxFileMeta.textContent = "";
     lightboxIndex = -1;
     document.body.style.overflow = "";
   }
@@ -219,13 +376,23 @@
 
     const entry = selectedEntries[lightboxIndex];
     const total = selectedEntries.length;
-    lightboxImg.src = entry.url;
-    lightboxImg.alt = entry.file.name || "Selected photo";
+
+    if (entry.canPreviewImage && entry.url) {
+      lightboxFileCard.hidden = true;
+      lightboxImg.onerror = function () {
+        showLightboxFileCard(entry.file);
+      };
+      lightboxImg.src = entry.url;
+      lightboxImg.alt = entry.file.name || "Selected photo";
+      lightboxImg.hidden = false;
+    } else {
+      showLightboxFileCard(entry.file);
+    }
 
     lightboxCounter.hidden = total <= 1;
     lightboxCounter.textContent = total > 1 ? lightboxIndex + 1 + " / " + total : "";
 
-    const name = entry.file.name || "Photo";
+    const name = entry.file.name || "File";
     lightboxMeta.textContent = name + " · " + formatBytes(entry.file.size);
     lightboxMeta.title = name;
 
@@ -241,13 +408,15 @@
     renderLightbox();
   }
 
-  function formatSendLabel(photoCount, hasNote) {
-    if (photoCount > 0 && hasNote) {
-      const photoWord = photoCount === 1 ? "1 photo" : photoCount + " photos";
-      return "Send " + photoWord + " and note";
+  function formatSendLabel(fileCountVal, allImages, hasNote) {
+    const singular = allImages ? "photo" : "file";
+    const plural = allImages ? "photos" : "files";
+    if (fileCountVal > 0 && hasNote) {
+      const fileWord = fileCountVal === 1 ? "1 " + singular : fileCountVal + " " + plural;
+      return "Send " + fileWord + " and note";
     }
-    if (photoCount > 0) {
-      return photoCount === 1 ? "Send 1 photo" : "Send " + photoCount + " photos";
+    if (fileCountVal > 0) {
+      return fileCountVal === 1 ? "Send 1 " + singular : "Send " + fileCountVal + " " + plural;
     }
     if (hasNote) {
       return "Send note";
@@ -256,11 +425,12 @@
   }
 
   function updateControls() {
-    const photoCount = selectedEntries.length;
+    const fileCountVal = selectedEntries.length;
+    const allImages = areAllEntriesImages(selectedEntries);
     const hasNote = noteInput.value.trim().length > 0;
 
     clearNoteBtn.hidden = !hasNote || isUploading;
-    clearFilesBtn.hidden = photoCount === 0 || isUploading;
+    clearFilesBtn.hidden = fileCountVal === 0 || isUploading;
     fileInput.disabled = isUploading;
     noteInput.disabled = isUploading;
 
@@ -278,12 +448,12 @@
 
     if (connState === "disconnected") {
       sendBtn.disabled = true;
-      sendBtn.textContent = formatSendLabel(photoCount, hasNote);
+      sendBtn.textContent = formatSendLabel(fileCountVal, allImages, hasNote);
       return;
     }
 
-    sendBtn.disabled = photoCount === 0 && !hasNote;
-    sendBtn.textContent = formatSendLabel(photoCount, hasNote);
+    sendBtn.disabled = fileCountVal === 0 && !hasNote;
+    sendBtn.textContent = formatSendLabel(fileCountVal, allImages, hasNote);
   }
 
   function setProgress(percent) {
@@ -325,17 +495,23 @@
 
   function summarizeSavedItems(items) {
     let files = 0;
+    let imagesOnly = true;
     let notes = 0;
     for (const item of items) {
       if (item.kind === "note") {
         notes += 1;
       } else {
         files += 1;
+        if (!isImageLike(item.name, item.contentType)) {
+          imagesOnly = false;
+        }
       }
     }
     const parts = [];
     if (files > 0) {
-      parts.push(files === 1 ? "1 photo" : files + " photos");
+      const singular = imagesOnly ? "photo" : "file";
+      const plural = imagesOnly ? "photos" : "files";
+      parts.push(files === 1 ? "1 " + singular : files + " " + plural);
     }
     if (notes > 0) {
       parts.push(notes === 1 ? "1 note" : notes + " notes");
@@ -507,7 +683,7 @@
 
     const noteText = noteInput.value.trim();
     if (selectedEntries.length === 0 && noteText.length === 0) {
-      showStatus("error", "Select at least one photo or enter a note.");
+      showStatus("error", "Select at least one file or enter a note.");
       return;
     }
 

@@ -329,3 +329,62 @@ func TestSaveFileDesktopINIDoesNotCollide(t *testing.T) {
 		t.Fatalf("uploaded file overwrote folder desktop.ini: %q", string(iniData))
 	}
 }
+
+func TestSaveNonImageFiles(t *testing.T) {
+	dir := testTempDir(t)
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	fixed := time.Date(2026, 12, 12, 9, 8, 7, 0, time.UTC)
+	store.now = func() time.Time { return fixed }
+	expectedDayDir := filepath.Join(dir, "2026-12 Dec", "12 Sat")
+
+	pdf1, err := store.SaveFile("report.pdf", "application/pdf", bytes.NewBufferString("%PDF-1.7"))
+	if err != nil {
+		t.Fatalf("SaveFile(report.pdf): %v", err)
+	}
+	if pdf1.Name != "report.pdf" || pdf1.Path != filepath.Join(expectedDayDir, "report.pdf") {
+		t.Fatalf("pdf1 = (%q, %q)", pdf1.Name, pdf1.Path)
+	}
+
+	pdf2, err := store.SaveFile("report.pdf", "application/pdf", bytes.NewBufferString("%PDF-1.7-v2"))
+	if err != nil {
+		t.Fatalf("SaveFile(report.pdf dup): %v", err)
+	}
+	if pdf2.Name != "report (2).pdf" {
+		t.Fatalf("pdf2.Name = %q, want report (2).pdf", pdf2.Name)
+	}
+
+	zipItem, err := store.SaveFile("bundle.zip", "application/zip", bytes.NewBufferString("PK\x03\x04"))
+	if err != nil {
+		t.Fatalf("SaveFile(bundle.zip): %v", err)
+	}
+	if zipItem.Name != "bundle.zip" {
+		t.Fatalf("zipItem.Name = %q, want bundle.zip", zipItem.Name)
+	}
+
+	mp4Item, err := store.SaveFile("clip.mp4", "video/mp4", bytes.NewBufferString("mp4-data"))
+	if err != nil {
+		t.Fatalf("SaveFile(clip.mp4): %v", err)
+	}
+	if mp4Item.Name != "clip.mp4" {
+		t.Fatalf("mp4Item.Name = %q, want clip.mp4", mp4Item.Name)
+	}
+
+	unnamedPDF, err := store.SaveFile("", "application/pdf", bytes.NewBufferString("%PDF-anon"))
+	if err != nil {
+		t.Fatalf("SaveFile(unnamed pdf): %v", err)
+	}
+	if unnamedPDF.Name != "file-20261212-090807.pdf" {
+		t.Fatalf("unnamedPDF.Name = %q, want file-20261212-090807.pdf", unnamedPDF.Name)
+	}
+
+	unnamedBin, err := store.SaveFile("", "application/octet-stream", bytes.NewBufferString("raw-bytes"))
+	if err != nil {
+		t.Fatalf("SaveFile(unnamed bin): %v", err)
+	}
+	if unnamedBin.Name != "file-20261212-090807" {
+		t.Fatalf("unnamedBin.Name = %q, want file-20261212-090807", unnamedBin.Name)
+	}
+}

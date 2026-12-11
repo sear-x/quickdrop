@@ -1,4 +1,4 @@
-// Command quickdrop launches the local Wi-Fi photo and note receiver.
+// Command quickdrop launches the local Wi-Fi file, photo, and note receiver.
 package main
 
 import (
@@ -34,8 +34,8 @@ func main() {
 	headlessFlag := flag.Bool("headless", false, "run HTTP server in terminal mode without opening the desktop window")
 	configPathFlag := flag.String("config", "", "path to JSON config file (defaults to per-user config directory)")
 	portFlag := flag.Int("port", config.DefaultPort, "TCP port to listen on")
-	dirFlag := flag.String("dir", "", "folder where received photos and notes are saved")
-	autoCopyFlag := flag.Bool("auto-copy", false, "automatically copy received photos and notes to the clipboard")
+	dirFlag := flag.String("dir", "", "folder where received files and notes are saved")
+	autoCopyFlag := flag.Bool("auto-copy", false, "automatically copy received files and notes to the clipboard")
 	hostOverride := flag.String("host", "", "optional LAN IP override for the phone URL")
 	flag.Parse()
 

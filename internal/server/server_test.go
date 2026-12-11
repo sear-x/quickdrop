@@ -96,12 +96,13 @@ func TestTokenGatingAndAssets(t *testing.T) {
 	}
 
 	validAssets := []struct {
-		path string
-		want []string
+		path   string
+		want   []string
+		forbid []string
 	}{
-		{"/s/" + testToken + "/", []string{"QuickDrop", "conn-spinner", "is-neutral"}},
-		{"/s/" + testToken + "/assets/style.css", []string{"--accent", ".conn-spinner", ".clear-pill-btn.is-neutral"}},
-		{"/s/" + testToken + "/assets/app.js", []string{"FormData", "Offline · Reconnecting...", "is-reconnecting"}},
+		{"/s/" + testToken + "/", []string{"QuickDrop", "conn-spinner", "is-neutral", "lightboxFileCard"}, []string{`accept="image/*"`}},
+		{"/s/" + testToken + "/assets/style.css", []string{"--accent", ".conn-spinner", ".clear-pill-btn.is-neutral", ".file-tile"}, nil},
+		{"/s/" + testToken + "/assets/app.js", []string{"FormData", "Offline · Reconnecting...", "is-reconnecting", "getFileCategory"}, nil},
 	}
 	for _, tc := range validAssets {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
@@ -113,6 +114,11 @@ func TestTokenGatingAndAssets(t *testing.T) {
 		for _, want := range tc.want {
 			if !strings.Contains(rec.Body.String(), want) {
 				t.Errorf("GET %s body missing %q", tc.path, want)
+			}
+		}
+		for _, forbid := range tc.forbid {
+			if strings.Contains(rec.Body.String(), forbid) {
+				t.Errorf("GET %s body unexpectedly contains %q", tc.path, forbid)
 			}
 		}
 	}
@@ -202,6 +208,65 @@ func TestUploadPhotosAndNote(t *testing.T) {
 	dupAfter, _ := os.ReadFile(filepath.Join(expectedDayDir, "sunset (2).jpg"))
 	if string(origAfter) != "jpeg-bytes-1" || string(dupAfter) != "jpeg-bytes-new" {
 		t.Fatalf("overwrite check failed: orig=%q dup=%q", string(origAfter), string(dupAfter))
+	}
+}
+
+func TestUploadMixedFileTypes(t *testing.T) {
+	h, _, received := newTestServer(t, 0)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+
+	files := []struct {
+		name    string
+		content string
+	}{
+		{"report.pdf", "%PDF-1.7 sample"},
+		{"clip.mp4", "fake-mp4-stream"},
+		{"archive.zip", "PK\x03\x04zip"},
+		{"notes.txt", "hello plain text"},
+	}
+	for _, f := range files {
+		part, err := mw.CreateFormFile("files", f.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write([]byte(f.content))
+	}
+	if err := mw.WriteField("note", "Attached mixed files"); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/s/"+testToken+"/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST upload returned %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp apiResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !resp.OK || len(resp.Items) != 5 {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if len(*received) != 5 {
+		t.Fatalf("OnItemReceived count = %d, want 5", len(*received))
+	}
+
+	for i, f := range files {
+		got, err := os.ReadFile((*received)[i].Path)
+		if err != nil || string(got) != f.content {
+			t.Fatalf("saved %s mismatch: %q err=%v", f.name, string(got), err)
+		}
+	}
+	gotNote, err := os.ReadFile((*received)[4].Path)
+	if err != nil || string(gotNote) != "Attached mixed files\n" {
+		t.Fatalf("note mismatch: %q err=%v", string(gotNote), err)
 	}
 }
 

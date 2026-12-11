@@ -18,3 +18,7 @@ func (unsupportedCopier) CopyText(string) error {
 func (unsupportedCopier) CopyImageFile(string) error {
 	return errors.New("system clipboard copy is only supported on Windows")
 }
+
+func (unsupportedCopier) CopyFile(string) error {
+	return errors.New("system clipboard copy is only supported on Windows")
+}

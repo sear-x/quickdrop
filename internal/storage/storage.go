@@ -1,4 +1,4 @@
-// Package storage saves uploaded photos and quick text notes safely without overwrites.
+// Package storage saves uploaded files, photos, and quick text notes safely without overwrites.
 package storage
 
 import (
@@ -57,15 +57,32 @@ var reservedWindowsNames = map[string]struct{}{
 }
 
 var mimeToExtension = map[string]string{
-	"image/jpeg": ".jpg",
-	"image/jpg":  ".jpg",
-	"image/png":  ".png",
-	"image/webp": ".webp",
-	"image/gif":  ".gif",
-	"image/heic": ".heic",
-	"image/heif": ".heif",
-	"image/bmp":  ".bmp",
-	"image/tiff": ".tiff",
+	"image/jpeg":       ".jpg",
+	"image/jpg":        ".jpg",
+	"image/png":        ".png",
+	"image/webp":       ".webp",
+	"image/gif":        ".gif",
+	"image/heic":       ".heic",
+	"image/heif":       ".heif",
+	"image/bmp":        ".bmp",
+	"image/tiff":       ".tiff",
+	"application/pdf":  ".pdf",
+	"video/mp4":        ".mp4",
+	"video/quicktime":  ".mov",
+	"video/webm":       ".webm",
+	"audio/mpeg":       ".mp3",
+	"audio/mp4":        ".m4a",
+	"audio/wav":        ".wav",
+	"audio/wave":       ".wav",
+	"audio/ogg":        ".ogg",
+	"application/ogg":  ".ogg",
+	"application/zip":  ".zip",
+	"text/plain":       ".txt",
+	"text/csv":         ".csv",
+	"application/json": ".json",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
 }
 
 // DefaultDir returns the default drop folder under the user's Downloads directory.
@@ -267,9 +284,26 @@ func normalizeFileParts(originalName, contentType string, now time.Time) (string
 		ext = extFromContentType(contentType)
 	}
 	if stem == "" {
-		stem = "photo-" + now.Format("20060102-150405")
+		prefix := "file-"
+		if isImageContentTypeOrExt(contentType, ext) {
+			prefix = "photo-"
+		}
+		stem = prefix + now.Format("20060102-150405")
 	}
 	return stem, ext
+}
+
+func isImageContentTypeOrExt(contentType, ext string) bool {
+	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if strings.HasPrefix(mediaType, "image/") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp", ".tiff", ".tif":
+		return true
+	default:
+		return false
+	}
 }
 
 func extFromContentType(contentType string) string {

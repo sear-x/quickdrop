@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"io"
 	"strings"
+	"unicode/utf16"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
@@ -27,10 +28,11 @@ const (
 // ErrUnsupportedImageFormat is returned when a file cannot be decoded into a clipboard bitmap.
 var ErrUnsupportedImageFormat = errors.New("unsupported image format")
 
-// Copier writes text or image files onto the OS clipboard.
+// Copier writes text, image bitmaps, or file references onto the OS clipboard.
 type Copier interface {
 	CopyText(text string) error
 	CopyImageFile(path string) error
+	CopyFile(path string) error
 }
 
 // DecodeAndOrientImage reads an image from r, decodes it, and applies JPEG EXIF orientation if present.
@@ -130,6 +132,36 @@ func EncodePNG(img image.Image) ([]byte, error) {
 func NormalizeWindowsNewlines(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// EncodeDropFiles encodes file paths as a Windows CF_HDROP DROPFILES buffer (Unicode UTF-16LE).
+func EncodeDropFiles(paths []string) ([]byte, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("at least one file path is required")
+	}
+
+	const dropFilesHeaderSize = 20
+	var utf16Units []uint16
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			return nil, errors.New("file path cannot be empty")
+		}
+		if strings.ContainsRune(p, 0) {
+			return nil, errors.New("file path cannot contain NUL characters")
+		}
+		utf16Units = append(utf16Units, utf16.Encode([]rune(p))...)
+		utf16Units = append(utf16Units, 0)
+	}
+	utf16Units = append(utf16Units, 0)
+
+	buf := make([]byte, dropFilesHeaderSize+len(utf16Units)*2)
+	binary.LittleEndian.PutUint32(buf[0:4], dropFilesHeaderSize) // pFiles
+	binary.LittleEndian.PutUint32(buf[16:20], 1)                 // fWide = TRUE
+
+	for i, u := range utf16Units {
+		binary.LittleEndian.PutUint16(buf[dropFilesHeaderSize+i*2:], u)
+	}
+	return buf, nil
 }
 
 func compositeChannelOverWhite(premult, alpha uint32) byte {

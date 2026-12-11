@@ -12,6 +12,7 @@ type noopCopier struct{}
 
 func (noopCopier) CopyText(string) error      { return nil }
 func (noopCopier) CopyImageFile(string) error { return nil }
+func (noopCopier) CopyFile(string) error      { return nil }
 
 func TestStartAutoCopyWorkerConcurrentEnqueueAndStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

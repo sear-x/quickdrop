@@ -327,7 +327,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request, cfg Config, maxBytes i
 	if len(saved) == 0 {
 		writeJSON(w, http.StatusBadRequest, uploadResponse{
 			OK:    false,
-			Error: "Select at least one photo or enter a note.",
+			Error: "Select at least one file or enter a note.",
 		})
 		return
 	}

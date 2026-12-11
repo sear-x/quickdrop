@@ -11,6 +11,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestEncodeDIB24HeaderStrideAndPixels(t *testing.T) {
@@ -151,6 +152,62 @@ func TestNormalizeWindowsNewlines(t *testing.T) {
 	want := "a\r\nb\r\nc\r\n"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestEncodeDropFiles(t *testing.T) {
+	if _, err := EncodeDropFiles(nil); err == nil {
+		t.Fatal("expected error for empty path slice")
+	}
+	if _, err := EncodeDropFiles([]string{"   "}); err == nil {
+		t.Fatal("expected error for blank path")
+	}
+	if _, err := EncodeDropFiles([]string{"bad\x00path.pdf"}); err == nil {
+		t.Fatal("expected error for embedded NUL")
+	}
+
+	paths := []string{`C:\Users\me\Downloads\QuickDrop\report.pdf`, `C:\Users\me\Downloads\QuickDrop\clip.mp4`}
+	buf, err := EncodeDropFiles(paths)
+	if err != nil {
+		t.Fatalf("EncodeDropFiles: %v", err)
+	}
+
+	if len(buf) < 24 {
+		t.Fatalf("buffer too short: %d", len(buf))
+	}
+	if pFiles := binary.LittleEndian.Uint32(buf[0:4]); pFiles != 20 {
+		t.Fatalf("pFiles = %d, want 20", pFiles)
+	}
+	if fWide := binary.LittleEndian.Uint32(buf[16:20]); fWide != 1 {
+		t.Fatalf("fWide = %d, want 1", fWide)
+	}
+
+	payload := buf[20:]
+	if len(payload)%2 != 0 {
+		t.Fatalf("payload byte length %d is not even", len(payload))
+	}
+	u16 := make([]uint16, len(payload)/2)
+	for i := range u16 {
+		u16[i] = binary.LittleEndian.Uint16(payload[i*2:])
+	}
+	if len(u16) < 2 || u16[len(u16)-1] != 0 || u16[len(u16)-2] != 0 {
+		t.Fatalf("expected double-NUL termination at end of UTF-16 payload")
+	}
+
+	var wantU16 []uint16
+	for _, p := range paths {
+		wantU16 = append(wantU16, utf16.Encode([]rune(p))...)
+		wantU16 = append(wantU16, 0)
+	}
+	wantU16 = append(wantU16, 0)
+
+	if len(u16) != len(wantU16) {
+		t.Fatalf("utf16 len = %d, want %d", len(u16), len(wantU16))
+	}
+	for i := range wantU16 {
+		if u16[i] != wantU16[i] {
+			t.Fatalf("utf16[%d] = 0x%x, want 0x%x", i, u16[i], wantU16[i])
+		}
 	}
 }
 

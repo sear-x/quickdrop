@@ -73,7 +73,7 @@
               </svg>
             </div>
             <p class="empty-title">Waiting for drops</p>
-            <p class="empty-subtitle">Photos and notes sent from your phone appear here.</p>
+            <p class="empty-subtitle">Files, photos, and notes sent from your phone appear here.</p>
           </div>
 
           <ul id="itemList" class="item-list" hidden></ul>
@@ -114,6 +114,20 @@
     </header>
     <div id="previewStage" class="preview-stage">
       <img id="previewImg" class="preview-img" alt="" hidden>
+      <video id="previewVideo" class="preview-video" controls playsinline hidden></video>
+      <div id="previewAudioCard" class="preview-file-card" hidden>
+        <div id="previewAudioIcon" class="preview-file-icon" aria-hidden="true"></div>
+        <p id="previewAudioName" class="preview-file-name"></p>
+        <p id="previewAudioMeta" class="preview-file-meta"></p>
+        <audio id="previewAudio" class="preview-audio" controls></audio>
+      </div>
+      <div id="previewFileCard" class="preview-file-card" hidden>
+        <div id="previewFileIcon" class="preview-file-icon" aria-hidden="true"></div>
+        <span id="previewFileExt" class="preview-file-ext" hidden></span>
+        <p id="previewFileName" class="preview-file-name"></p>
+        <p id="previewFileMeta" class="preview-file-meta"></p>
+        <p class="preview-file-hint">Saved in your drop folder. Click Copy to paste this file in Explorer or another app, or click Show in Explorer.</p>
+      </div>
       <div id="previewNoteCard" class="preview-note-card" hidden>
         <pre id="previewNoteText" class="preview-note-text"></pre>
       </div>

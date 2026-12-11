@@ -1,14 +1,14 @@
 # QuickDrop
 
-A tiny, on-demand Windows utility for sending photos and quick text notes from your phone to your PC over local Wi-Fi, with no phone app, no cloud account, and 0 MB RAM used when closed.
+A tiny, on-demand Windows utility for sending files, photos, and quick text notes from your phone to your PC over local Wi-Fi, with no phone app, no cloud account, and 0 MB RAM used when closed.
 
 ## Features
 
 - **Launch on demand, close to kill**: Open when needed; closing the window shuts down the local server and exits cleanly with no background tray process.
 - **Instant QR pairing**: Detects your PC's local Wi-Fi IPv4 address and displays a scannable QR code for your phone camera.
-- **Photos & quick notes**: Pick one or more original photos, type or paste a note, and send them in one tap with live upload progress.
+- **All file types & quick notes**: Pick one or more original photos, videos, PDFs, documents, archives, audio clips, or any other file, plus quick text notes, and send them in one tap with live upload progress.
 - **Clean, non-overwriting storage**: Saves originals directly into dated folders (`YYYY-MM Mon\DD Day`, e.g. `Downloads\QuickDrop\2026-12 Dec\07 Mon\`) without overwriting existing files. Notes save as timestamped UTF-8 `.txt` files.
-- **One-click PC actions**: Preview received items, copy decoded photo bitmaps (with EXIF orientation applied) or note text straight to the Windows clipboard, or reveal files in File Explorer.
+- **One-click PC actions**: Preview received photos, videos, audio, text/code, and file details in-window; copy decoded photo bitmaps (with EXIF orientation applied), note text, or Windows file references (`CF_HDROP`) straight to the clipboard; or reveal files in File Explorer.
 - **Optional auto-copy & port fallback**: Automatically copy incoming drops with `-auto-copy` or `autoCopy`, and automatically fall back if the preferred port (`8787`) is already busy.
 - **Persistent pairing URL with one-click Reset QR**: Reuses your pairing token across launches so a bookmarked phone page keeps working, or click **Reset QR** to immediately revoke the old token and disconnect active phones.
 
@@ -48,7 +48,7 @@ go run ./cmd/quickdrop
 
 1. Launch `QuickDrop.exe` (or run `go run ./cmd/quickdrop`). On first launch, allow Windows Defender Firewall access for **Private** networks.
 2. Scan the QR code with your phone camera (on the same Wi-Fi network or hotspot) to open the mobile upload page in your browser.
-3. Pick photos or type a quick note and tap Send. Files save immediately into dated folders under `Downloads\QuickDrop` (or your configured folder).
+3. Pick files or photos, or type a quick note, and tap Send. Items save immediately into dated folders under `Downloads\QuickDrop` (or your configured folder).
 4. In the QuickDrop desktop window, click an item to preview, copy it to the Windows clipboard, or reveal it in File Explorer. Close the window when finished to shut down the server cleanly.
 
 ## Configuration & CLI Flags
@@ -66,7 +66,7 @@ On first run, QuickDrop creates `%APPDATA%\QuickDrop\config.json` (unless `-conf
 
 - `saveDir`: Custom save folder (supports `~/...` expansion). Empty defaults to `Downloads\QuickDrop`.
 - `port`: Preferred TCP port (`1` to `65535`, default `8787`). Falls back sequentially if busy.
-- `autoCopy`: Automatically copy received photos and notes to the Windows clipboard (`false` by default).
+- `autoCopy`: Automatically copy received files, photos, and notes to the Windows clipboard (`false` by default).
 - `pairToken`: Automatically generated 128-bit URL-safe pairing token. Delete it or click **Reset QR** in the app to rotate.
 
 CLI flags override config values for that run:
@@ -74,9 +74,9 @@ CLI flags override config values for that run:
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-headless` | `false` | Run in terminal mode without opening the desktop window |
-| `-dir` | `Downloads\QuickDrop` | Folder where received photos and notes are saved |
+| `-dir` | `Downloads\QuickDrop` | Folder where received files and notes are saved |
 | `-port` | `8787` | Preferred TCP port to listen on |
-| `-auto-copy` | `false` | Automatically copy received photos and notes to the clipboard |
+| `-auto-copy` | `false` | Automatically copy received files and notes to the clipboard |
 | `-host` | auto-detected | Override the LAN IP or hostname embedded in the phone URL |
 | `-config` | `%APPDATA%\QuickDrop\config.json` | Path to a custom JSON config file |
 
@@ -102,7 +102,7 @@ CI runs `go run ./tools/genicon -verify` to confirm the committed binary resourc
 - **Phone cannot reach the URL**: Make sure both devices are on the same **Private** Wi-Fi network (not Guest isolation) and allow QuickDrop through Windows Defender Firewall for Private networks.
 - **Wrong IP detected (VPN / WSL / virtual adapter)**: QuickDrop deprioritizes common virtual adapters, or you can specify your Wi-Fi IP explicitly with `-host 192.168.x.x`.
 - **Windows SmartScreen warning on self-built/unsigned `.exe`**: Unsigned local Go binaries can trigger SmartScreen when downloaded. Building locally with `scripts\build-windows.ps1` or `go run ./cmd/quickdrop` avoids download provenance flags.
-- **Copy fails for HEIC or uncommon image formats**: Unsupported image formats still save intact to your drop folder; click **Show in Explorer** / **Open Folder** to access the original file.
+- **Copying HEIC or non-image files**: Supported image formats copy as bitmaps (for direct pasting into image editors and chats); non-image files and formats such as HEIC copy to the Windows clipboard as file references (`CF_HDROP`) so you can paste them into File Explorer or other apps, or click **Show in Explorer** / **Open Folder** to open the original file.
 
 ## License
 
